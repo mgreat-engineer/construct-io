@@ -22,6 +22,7 @@ CHECKLIST = {
     "baa_hosting": "Signed BAA with the hosting and database provider",
     "baa_ai": "Signed BAA with the AI provider (client memory and note text are sent to it to write notes)",
     "baa_auth": "Signed BAA with the sign-in provider",
+    "baa_browser": "Signed BAA with Browserbase (the cloud browser shows EMR client records on their servers)",
     "baa_storage": "Signed BAA for file storage (uploaded documents and signatures)",
     "mfa": "Multi-factor sign-in required for every user (set in the sign-in provider)",
     "keys": "Encryption key kept in a managed key service with rotation",
@@ -146,7 +147,7 @@ async def safeguards(s: dict) -> list[dict]:
         {"key": "roles", "label": "Role-based access", "ok": True,
          "detail": f"{await db.users.count_documents({'role': 'admin', **IN_ENV})} administrators; workers only reach their own clients"},
         {"key": "browser", "label": "Cloud browser can only open each worker's EMR site", "ok": True,
-         "detail": "Other sites can't be opened. EMR pages may load their own supporting files (fonts, scripts) from public hosts; internal addresses are blocked"},
+         "detail": "Runs on Browserbase; page navigation is limited to the worker's EMR domains. The provider key never reaches the browser"},
         {"key": "retention", "label": "Retention and deletion", "ok": True,
          "detail": f"Archived clients {keep}. Last run: {last['at'][:16].replace('T', ' ') + ' UTC' if last else 'not yet'}"},
     ]
