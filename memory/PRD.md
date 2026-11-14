@@ -50,6 +50,15 @@
 - If no Chromium is found (production), first use starts a background `playwright install --with-deps chromium-headless-shell` and returns 503 "being set up". UNVERIFIED in production; still needs a tier above 512Mi
 - No real EMR has been logged into: no credentials. Login step widened (email fields, "Log on", two-step, authenticator prompts) but untested on real sites
 
+## Implemented (2026-06, cloud browser stability + assistant)
+- ROOT CAUSE of "blinking/toggling" on notabh.com: production runs 2 backend replicas, each with its own in-memory Playwright session; frame polls alternated between them
+- pods.py: each backend registers a heartbeat (db.pods); one owner per user's browser (db.browser_owners); /api/browser/* and /api/skills/{id}/teach are proxied to the owning backend (pod IP:8001); if it can't be reached returns 421 and the frontend retries (lib/api.js)
+- Jobs: claimed atomically by the owning backend only (pod_id on job); jobs of dead backends are marked needs_attention. Previously two replicas could both run the same queued job
+- Browser opens the last chosen agency's EMR (users.browser_agency_id, default newest agency); toolbar agency picker; "Sign in" uses the agency's saved login (POST /api/browser/login)
+- Cloud Browser page: assistant panel left 25%, browser 75%, Full screen button (100%); frames swap without flicker; single browser instance on the page
+- Assistant (POST /api/browser/ask, session_id, history in db.assistant_msgs encrypted): answers about the current page and work; learns worker-taught tips per EMR (db.emr_knowledge) which are also given to the no-skill AI agent
+- UNVERIFIED in production: pod-to-pod proxy reachability
+
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live

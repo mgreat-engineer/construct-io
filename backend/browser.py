@@ -226,6 +226,8 @@ async def go(s: dict, url: str):
 async def open_browser(body: OpenIn | None = None, m: dict = Depends(pro)):
     s = await sess(m)
     if s.get("busy"):
+        if body and (body.agency_id or body.url):
+            raise HTTPException(409, "The agent is using the browser right now. Switch when it finishes.")
         return {"url": s["page"].url, "agency_id": s.get("agency_id")}
     if body and body.agency_id:
         a = await db.agencies.find_one({"id": body.agency_id, "user_id": m["user_id"]})

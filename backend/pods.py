@@ -65,7 +65,7 @@ async def owner(user_id: str) -> dict:
             return doc
         if await db.browser_owners.find_one_and_update({"user_id": user_id, "pod_id": doc["pod_id"]}, {"$set": mine}):
             return mine
-    return mine
+    return await db.browser_owners.find_one({"user_id": user_id}, {"_id": 0}) or mine
 
 
 async def release_all():
