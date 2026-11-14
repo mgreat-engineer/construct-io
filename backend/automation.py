@@ -230,14 +230,19 @@ class Runner:
                 return
             user = p.get_by_label("Username", exact=True)
             if not await user.count():
-                user = p.locator("input[type=text], input:not([type])").first
+                user = p.locator("input[type=email]:visible, input[type=text]:visible, input:not([type]):visible").first
             await user.fill(self.ctx["emr"]["username"])
-            await p.locator("input[type=password]").first.fill(self.ctx["emr"]["password"])
-            btn = p.get_by_role("button", name=re.compile(r"sign in|log ?in", re.I))
-            await (btn.first if await btn.count() else p.locator("[type=submit]").first).click()
+            pw = p.locator("input[type=password]:visible")
+            if not await pw.count():
+                nxt = p.get_by_role("button", name=re.compile(r"next|continue", re.I))
+                await (nxt.first if await nxt.count() else p.locator("[type=submit]:visible").first).click()
+                await pw.first.wait_for(timeout=8000)
+            await pw.first.fill(self.ctx["emr"]["password"])
+            btn = p.get_by_role("button", name=re.compile(r"sign in|log ?in|continue", re.I))
+            await (btn.first if await btn.count() else p.locator("[type=submit]:visible").first).click()
             await self.settle()
             body = await self.text()
-            if re.search(r"verification code|one-time code|security code", body, re.I):
+            if re.search(r"verification code|one-time code|security code|authenticator|6-digit code|two-factor|2-step", body, re.I):
                 code = await self.ask("emr_code", "Your EMR is asking for a sign-in code. Enter it to continue.")
                 box = p.get_by_label(re.compile("code", re.I))
                 await (box.first if await box.count() else p.locator("input").first).fill(code)

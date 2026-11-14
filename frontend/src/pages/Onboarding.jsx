@@ -16,6 +16,8 @@ export const AgencyForm = ({ onSaved, initial }) => {
   const api = useApi();
   const [f, setF] = useState(initial || { name: "", program_type: "PRP", emr_system: "nota_demo", emr_url: "" });
   const [busy, setBusy] = useState(false);
+  const [emrs, setEmrs] = useState([]);
+  useEffect(() => { api.get("/emrs").then((r) => setEmrs(r.data)).catch(() => {}); }, [api]);
   const save = async () => {
     if (!f.name.trim()) return toast.error("Add the agency name");
     setBusy(true);
@@ -38,6 +40,7 @@ export const AgencyForm = ({ onSaved, initial }) => {
           <SelectTrigger data-testid="agency-emr-select"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="nota_demo">notaBH Demo EMR</SelectItem>
+            {emrs.map((e) => <SelectItem key={e.key} value={e.key} data-testid={`agency-emr-option-${e.key}`}>{e.name}</SelectItem>)}
             <SelectItem value="other">Other EMR (enter login address)</SelectItem>
           </SelectContent>
         </Select>

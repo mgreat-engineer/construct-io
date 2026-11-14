@@ -1,14 +1,39 @@
 import asyncio
+import glob
+import ipaddress
+import os
+import sys
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
-from core import db, now, pro, DEMO_EMR_BASE, logger
+from core import db, now, pro, DEMO_EMR_BASE, EMRS, logger
 
 router = APIRouter(prefix="/api/browser")
 VIEW = {"width": 1280, "height": 800}
 MAX_SESSIONS = 6
+
+
+HOSTS: dict[str, bool] = {}
+
+
+def site_of(host: str) -> str:
+    parts = host.lower().split(".")
+    if len(parts) < 2:
+        return ""
+    n = 3 if len(parts) > 2 and len(parts[-1]) == 2 and len(parts[-2]) <= 3 else 2
+    return ".".join(parts[-n:])
+
+
+async def public_host(host: str) -> bool:
+    if host not in HOSTS:
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, None)
+            HOSTS[host] = bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+        except Exception:
+            return False
+    return HOSTS[host]
 
 
 class BrowserManager:
@@ -17,33 +42,62 @@ class BrowserManager:
         self.browser = None
         self.sessions: dict[str, dict] = {}
         self.lock = asyncio.Lock()
+        self.installing = None
+        self.install_error = None
+
+    def find_exe(self):
+        exe = os.environ.get("PLAYWRIGHT_CHROME_EXECUTABLE_PATH")
+        if exe and os.path.exists(exe):
+            return exe
+        home = os.path.expanduser("~/.cache/ms-playwright")
+        found = sorted(glob.glob("/pw-browsers/chromium_headless_shell-*/*/chrome-headless-shell")
+                       + glob.glob(f"{home}/chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)
+        return found[0] if found else None
+
+    async def install(self):
+        try:
+            proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "playwright", "install", "--with-deps", "chromium-headless-shell",
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=900)
+            self.install_error = None if proc.returncode == 0 else out.decode(errors="ignore")[-400:]
+            logger.info("Chromium install finished with code %s: %s", proc.returncode, out.decode(errors="ignore")[-400:])
+        except Exception as e:
+            self.install_error = str(e)[:400]
+            logger.error("Chromium install failed: %s", self.install_error)
 
     async def start(self):
         async with self.lock:
             if self.browser and self.browser.is_connected():
                 return
+            exe = self.find_exe()
+            if not exe:
+                if self.installing and not self.installing.done():
+                    raise HTTPException(503, "The cloud browser is being set up on the server. Try again in a few minutes.")
+                if self.install_error:
+                    logger.error("Retrying Chromium install after: %s", self.install_error)
+                self.installing = asyncio.create_task(self.install())
+                raise HTTPException(503, "The cloud browser is being set up on the server. Try again in a few minutes.")
             from playwright.async_api import async_playwright
-            self.pw = await async_playwright().start()
-            import glob
-            import os
-            exe = os.environ.get("PLAYWRIGHT_CHROME_EXECUTABLE_PATH") or next(iter(sorted(glob.glob("/pw-browsers/chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)), None)
+            self.pw = self.pw or await async_playwright().start()
             try:
-                self.browser = await self.pw.chromium.launch(headless=True, executable_path=exe if exe and os.path.exists(exe) else None,
-                                                             args=["--no-sandbox", "--disable-dev-shm-usage"])
+                self.browser = await self.pw.chromium.launch(headless=True, executable_path=exe,
+                                                             args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions",
+                                                                   "--renderer-process-limit=3", "--js-flags=--max-old-space-size=256"])
             except Exception as e:
                 logger.error("Cloud browser failed to start: %s", str(e)[:600])
                 raise HTTPException(503, "The cloud browser could not start on the server. Please try again in a minute.")
 
-    async def allowed_for(self, user_id: str, role: str) -> list[tuple[str, str]]:
-        rules = []
+    async def allowed_for(self, user_id: str, role: str) -> dict:
+        demo, sites = role == "admin", set()
+        urls = [u for _, u in EMRS.values()] if role == "admin" else []
         for a in await db.agencies.find({"user_id": user_id}).to_list(20):
             if a.get("emr_system") == "nota_demo":
-                rules.append(("localhost:8001", "/api/demo-emr"))
+                demo = True
             elif a.get("emr_url"):
-                rules.append((urlparse(a["emr_url"]).netloc, "/"))
-        if role == "admin":
-            rules.append(("localhost:8001", "/api/demo-emr"))
-        return list(set(rules))
+                urls.append(a["emr_url"])
+        for u in urls:
+            sites.add(site_of(urlparse(u).hostname or ""))
+        return {"demo": demo, "sites": sites - {""}}
 
     async def get(self, user_id: str, role: str = "member") -> dict:
         await self.start()
@@ -61,11 +115,25 @@ class BrowserManager:
              "blocked": []}
 
         async def guard(route):
-            u = urlparse(route.request.url)
-            if u.scheme in ("data", "blob") or any(u.netloc == h and u.path.startswith(p) for h, p in s["allowed"]):
+            req = route.request
+            u = urlparse(req.url)
+            al = s["allowed"]
+            if u.scheme in ("data", "blob", "about"):
+                return await route.continue_()
+            if u.netloc == "localhost:8001":
+                ok = al["demo"] and u.path.startswith("/api/demo-emr")
+            elif u.scheme != "https" or not await public_host(u.hostname or ""):
+                ok = False
+            elif req.is_navigation_request() and req.frame.parent_frame is None:
+                ok = site_of(u.hostname) in al["sites"]
+            else:
+                top = urlparse(s["page"].url).hostname or "" if s.get("page") else ""
+                ok = site_of(top) in al["sites"]
+            if ok:
                 await route.continue_()
             else:
-                s["blocked"] = (s["blocked"] + [u.netloc])[-5:]
+                if req.is_navigation_request():
+                    s["blocked"] = (s["blocked"] + [u.netloc])[-5:]
                 await route.abort()
 
         await ctx.route("**/*", guard)

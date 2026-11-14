@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from core import (db, now, new_id, clean, current_member, worker, pro, is_pro, encrypt, put_object, audit,
-                  DEMO_EMR_KEY, DEMO_EMR_BASE, APP_NAME)
+                  DEMO_EMR_KEY, DEMO_EMR_BASE, APP_NAME, EMRS)
 
 router = APIRouter(prefix="/api")
 
@@ -41,6 +41,11 @@ def emr_key_of(a: dict) -> str:
 def check_emr_url(body: "AgencyIn"):
     if body.emr_system == "nota_demo":
         return
+    if body.emr_system in EMRS:
+        body.emr_name, body.emr_url = EMRS[body.emr_system]
+        return
+    if body.emr_system != "other":
+        raise HTTPException(422, "Choose an EMR from the list")
     import ipaddress
     import socket
     u = urlparse(body.emr_url or "")
@@ -98,6 +103,11 @@ async def finish_onboarding(m: dict = Depends(worker)):
 async def idle_signout(m: dict = Depends(current_member)):
     await audit(m["user_id"], "session.idle_signout")
     return {"ok": True}
+
+
+@router.get("/emrs")
+async def list_emrs():
+    return [{"key": k, "name": n, "url": u} for k, (n, u) in EMRS.items()]
 
 
 @router.get("/agencies")

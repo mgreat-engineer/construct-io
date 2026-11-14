@@ -3,6 +3,7 @@ import { RotateCw, ArrowLeft, Lock, Keyboard } from "lucide-react";
 import { toast } from "sonner";
 import { useApi, errMsg } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useMe } from "@/lib/me";
 
 const W = 1280, H = 800;
 const SPECIAL = ["Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"];
@@ -18,6 +19,15 @@ export const CloudBrowser = ({ compact, className, onFrameMeta }) => {
   const buf = useRef("");
   const timer = useRef(null);
   const alive = useRef(true);
+  const { me } = useMe();
+  const [sites, setSites] = useState([]);
+  useEffect(() => {
+    const own = (me?.agencies || []).map((a) => ({ name: a.emr_name || a.emr_key, url: a.emr_login_url }));
+    const add = (extra) => setSites([...own, ...extra].filter((x, i, all) => x.url && all.findIndex((y) => y.url === x.url) === i));
+    if (me?.role === "admin") api.get("/emrs").then((r) => add([{ name: "notaBH Demo EMR", url: "http://localhost:8001/api/demo-emr/login" }, ...r.data])).catch(() => add([]));
+    else add([]);
+  }, [me]); // eslint-disable-line
+  const go = (u) => u && api.post("/browser/open", { url: u }).catch((e) => toast.error(errMsg(e)));
 
   const loop = useCallback(async () => {
     if (!alive.current) return;
@@ -77,6 +87,12 @@ export const CloudBrowser = ({ compact, className, onFrameMeta }) => {
         <div className="flex-1 flex items-center gap-2 rounded-lg bg-card border px-3 h-8 text-xs text-muted-foreground truncate" data-testid="browser-url">
           <Lock className="h-3 w-3 shrink-0" /><span className="truncate">{url || "Opening…"}</span>
         </div>
+        {sites.length > 1 && (
+          <select className="h-8 rounded-lg border bg-card px-2 text-xs max-w-[150px]" value="" onChange={(e) => go(e.target.value)} disabled={busy} data-testid="browser-emr-select" aria-label="Open EMR">
+            <option value="">Open EMR…</option>
+            {sites.map((x) => <option key={x.url} value={x.url}>{x.name}</option>)}
+          </select>
+        )}
         {busy && <span className="flex items-center gap-1.5 text-xs text-primary" data-testid="browser-agent-active"><span className="h-2 w-2 rounded-full bg-primary animate-pulse" />Agent working</span>}
       </div>
       <div className="relative bg-slate-100 dark:bg-slate-900" style={{ aspectRatio: `${W}/${H}` }}>

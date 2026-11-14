@@ -166,6 +166,12 @@ LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 MODEL = ("openai", "gpt-6-luna")
 DEMO_EMR_KEY = "nota-demo"
 DEMO_EMR_BASE = "http://localhost:8001/api/demo-emr"
+EMRS = {
+    "icanotes_classic": ("ICANotes Classic", "https://ehr.icanotes.com/"),
+    "icanotes_plus": ("ICANotes+", "https://app.icanotes.com/landing"),
+    "carecloud": ("CareCloud", "https://community.carecloud.com/"),
+    "airfistuus": ("Airfistuus", "https://airfistuus.com/login"),
+}
 NOTE_LIMIT = 500
 PLANS = {"starter": {"name": "Starter", "price": 50.98, "lookup": "nota_starter_monthly"},
          "pro": {"name": "Pro", "price": 99.88, "lookup": "nota_pro_monthly"}}
