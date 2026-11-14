@@ -60,6 +60,14 @@
 - Production RCA (/app/deployer-agent-docs/): pod-to-pod traffic on :8001 is dropped, so proxying was removed. Non-owning backend now returns 421 at once and the frontend retries (14x, 60ms) until the load balancer hits the owner. Relies on per-request load balancing
 - Chromium install starts at backend startup; launch is refused (503 "being set up") until the install finishes (fixes ETXTBSY). Still re-downloaded on every deploy because it is not in the image
 
+## Implemented (2026-06, live browser stream)
+- WebSocket /api/browser/ws (browser.py): first message {t:auth, token}; CDP Page.startScreencast JPEG q60 sized to viewer, frames pushed only when the page changes (ack delayed 100ms = max ~10 fps); input (click/type/key/scroll/back/reload/resize) over the same socket; meta + {t:jobs} pushes; close codes 4401 auth, 4403 not Pro, 4421 not the owning backend (client reconnects), 4503 browser not ready
+- Frontend lib/browserStream.js draws to <canvas>; falls back to polling /api/browser/frame (1s) + HTTP input only if the socket fails 5 times without ever connecting
+- /frame serves the cached screencast frame or a 3s-capped screenshot; /open and nav use wait_until=commit; Chromium launched at startup (warm); idle sessions closed after 20 min (reap_loop)
+- Jobs: pushed via {t:jobs}; safety poll 12s (3s if stream not live), paused while tab hidden
+- Timing: Server-Timing header on browser routes, log lines "browser ... took Nms" (>500ms HTTP, >250ms WS actions)
+- UNVERIFIED in production: WebSocket through the production ingress
+
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live
