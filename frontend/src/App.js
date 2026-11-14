@@ -1,56 +1,89 @@
-import { useEffect } from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
-import { HOME } from "@/constants/testIds";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Show, SignIn, SignUp } from "@clerk/react";
+import { Toaster } from "@/components/ui/sonner";
+import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
+import AppShell from "@/components/layout/AppShell";
+import { MeProvider, useMe } from "@/lib/me";
+import Landing from "@/pages/Landing";
+import Onboarding from "@/pages/Onboarding";
+import PaymentResult from "@/pages/PaymentResult";
+import Home from "@/pages/Home";
+import WriteNote from "@/pages/WriteNote";
+import Clients from "@/pages/Clients";
+import AddClient from "@/pages/AddClient";
+import ClientProfile from "@/pages/ClientProfile";
+import Schedule from "@/pages/Schedule";
+import Notes from "@/pages/Notes";
+import NotePage from "@/pages/NotePage";
+import BatchNotes from "@/pages/BatchNotes";
+import Workspace from "@/pages/Workspace";
+import BrowserPage from "@/pages/BrowserPage";
+import SkillStudio from "@/pages/SkillStudio";
+import Admin from "@/pages/Admin";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+const Loading = () => <div className="min-h-screen grid place-items-center text-sm text-muted-foreground" data-testid="app-loading">Loading…</div>;
 
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
+function Gate({ children, bare }) {
+  const { me } = useMe();
+  const loc = useLocation();
+  if (!me) return <Loading />;
+  if (me.error) return <div className="p-8 text-sm" data-testid="app-error">Couldn't load your account. Refresh to try again.</div>;
+  const needsSetup = me.role !== "admin" && (me.plan_status !== "active" || !me.onboarded);
+  if (needsSetup && !loc.pathname.startsWith("/onboarding") && !loc.pathname.startsWith("/payment")) return <Navigate to="/onboarding" replace />;
+  return bare ? children : <AppShell>{children}</AppShell>;
+}
 
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
+const Private = ({ children, bare }) => (
+  <>
+    <Show when="signed-in"><MeProvider><Gate bare={bare}>{children}</Gate></MeProvider></Show>
+    <Show when="signed-out"><Navigate to="/sign-in" replace /></Show>
+  </>
+);
 
-  return (
-    // The marker attribute below lets the platform probe detect the stock splash — remove it with this page
-    <div data-emergent-splash>
-      <header className="App-header">
-        <a
-          data-testid={HOME.emergentLink}
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
+const AuthPage = ({ children }) => (
+  <div className="min-h-screen flex">
+    <div className="hidden lg:flex w-[44%] bg-[#5758E8] text-white p-14 flex-col justify-between">
+      <span className="text-xl font-semibold">nota.</span>
+      <div>
+        <p className="text-4xl font-semibold leading-tight tracking-tight">Less paperwork.<br />More time with clients.</p>
+        <p className="mt-4 text-white/75">Individual notes and monthly summaries from a few words.</p>
+      </div>
+      <span className="text-xs text-white/60">Phase 1 · fictional data only</span>
     </div>
-  );
-};
+    <div className="flex-1 flex items-center justify-center p-4">{children}</div>
+  </div>
+);
+
+const P = (el) => <Private>{el}</Private>;
 
 function App() {
   return (
-    <div className="App">
-      <BrowserRouter>
+    <BrowserRouter>
+      <ClerkAuthProvider>
         <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
+          <Route path="/sign-in/*" element={<AuthPage><SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp /></AuthPage>} />
+          <Route path="/sign-up/*" element={<AuthPage><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthPage>} />
+          <Route path="/" element={<><Show when="signed-out"><Landing /></Show><Show when="signed-in"><MeProvider><Gate><Home /></Gate></MeProvider></Show></>} />
+          <Route path="/onboarding" element={<Private bare><Onboarding /></Private>} />
+          <Route path="/payment/:result" element={<Private bare><PaymentResult /></Private>} />
+          <Route path="/write" element={P(<WriteNote />)} />
+          <Route path="/batch" element={P(<BatchNotes />)} />
+          <Route path="/clients" element={P(<Clients />)} />
+          <Route path="/clients/new" element={P(<AddClient />)} />
+          <Route path="/clients/:id" element={P(<ClientProfile />)} />
+          <Route path="/schedule" element={P(<Schedule />)} />
+          <Route path="/notes" element={P(<Notes />)} />
+          <Route path="/notes/:id" element={P(<NotePage />)} />
+          <Route path="/workspace" element={P(<Workspace />)} />
+          <Route path="/browser" element={P(<BrowserPage />)} />
+          <Route path="/skills" element={P(<SkillStudio />)} />
+          <Route path="/admin" element={P(<Admin />)} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
-    </div>
+        <Toaster position="top-center" richColors />
+      </ClerkAuthProvider>
+    </BrowserRouter>
   );
 }
 

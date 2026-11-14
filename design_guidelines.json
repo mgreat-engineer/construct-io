@@ -1,0 +1,74 @@
+{
+  "project_name": "Nota Pro",
+  "app_type": "saas_app",
+  "archetype": "ORGANIC_CALM_PREMIUM",
+  "theme_rules": {
+    "default_mode": "light",
+    "support_dark_mode": true,
+    "primary_accent": "#5758E8",
+    "indigo_hover": "#4546D7",
+    "light": {
+      "bg_canvas": "#F8F9FA",
+      "bg_surface": "#FFFFFF",
+      "bg_card": "#FFFFFF",
+      "text_main": "#1A1D20",
+      "text_muted": "#6C757D",
+      "border_soft": "#E9ECEF",
+      "border_card": "#E2E8F0"
+    },
+    "dark": {
+      "bg_canvas": "#0F1115",
+      "bg_surface": "#161920",
+      "bg_card": "#1C202B",
+      "text_main": "#F8F9FA",
+      "text_muted": "#9CA3AF",
+      "border_soft": "#2A2F3D",
+      "border_card": "#2E3446"
+    }
+  },
+  "typography": {
+    "font_family": "Inter, system-ui, sans-serif",
+    "headings": "font-sans font-semibold tracking-tight text-slate-900 dark:text-slate-100",
+    "h1_hero": "text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight",
+    "h2_section": "text-xl sm:text-2xl font-semibold tracking-tight",
+    "h3_card": "text-lg font-medium",
+    "body": "text-sm sm:text-base leading-relaxed text-slate-700 dark:text-slate-300",
+    "caption": "text-xs text-slate-500 dark:text-slate-400"
+  },
+  "status_colors": {
+    "draft": { "bg": "bg-amber-500/10 dark:bg-amber-400/15", "text": "text-amber-700 dark:text-amber-300", "border": "border-amber-200 dark:border-amber-800" },
+    "approved": { "bg": "bg-emerald-500/10 dark:bg-emerald-400/15", "text": "text-emerald-700 dark:text-emerald-300", "border": "border-emerald-200 dark:border-emerald-800" },
+    "entered": { "bg": "bg-indigo-500/10 dark:bg-indigo-400/15", "text": "text-indigo-700 dark:text-indigo-300", "border": "border-indigo-200 dark:border-indigo-800" },
+    "needs_attention": { "bg": "bg-rose-500/10 dark:bg-rose-400/15", "text": "text-rose-700 dark:text-rose-300", "border": "border-rose-200 dark:border-rose-800" }
+  },
+  "component_patterns": {
+    "border_radius": "rounded-xl",
+    "card_style": "bg-white dark:bg-[#1C202B] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs p-5 transition-all duration-200",
+    "primary_button": "bg-[#5758E8] hover:bg-[#4546D7] active:scale-[0.99] text-white font-medium px-4 py-2.5 rounded-xl shadow-sm transition-all text-sm flex items-center justify-center gap-2 cursor-pointer",
+    "secondary_button": "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-medium px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-all text-sm flex items-center justify-center gap-2 cursor-pointer",
+    "chip_suggestion": "bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-[#5758E8] dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800/60 rounded-full px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+  },
+  "layout_navigation": {
+    "mobile_bottom_nav": "Fixed bottom bar (z-40) with 5 tabs: Home, Clients, Schedule, Notes, Workspace + prominent floating or center 'Write a Note' trigger. Use rounded glassmorphism bg-white/90 dark:bg-[#161920]/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800.",
+    "desktop_sidebar": "Collapsible sidebar with icon + label links, client switcher, theme toggle, user badge, and collapse trigger.",
+    "content_area": "Generous spacing (p-4 sm:p-6 lg:p-8), max-w-7xl mx-auto, padding-bottom 80px on mobile for bottom nav."
+  },
+  "key_features_layout": {
+    "home_dashboard": "Two primary action banners ('Write a Note', 'Write Multiple Notes'). Stat counter grid: Drafts, Approved, Entered into EMR, Needs Attention. Honest counts without fake success badges.",
+    "client_profile_tabs": "7 tabs: Overview, Memory, Goals, Documents, Schedule, Notes, Summary.",
+    "note_composer": "Suggestion chips bar, rich text box, voice dictation mic button, autosave status indicator, prev/next client navigation, version history modal, single-click Approve & Sign.",
+    "cloud_browser_view": "Live simulated Chromium EMR stream preview canvas + AI agent sidebar log + Smart Queue sidebar.",
+    "admin_console": "Skill Studio (Teach/Test/Publish EMR skills), Format templates builder, Plan subscriptions ($50.98, $99.88, $150.88), Automation health monitor, Audit log."
+  },
+  "testing_requirements": {
+    "data_testid_rule": "ALL interactive and key data display elements MUST include descriptive data-testid in kebab-case. Examples: data-testid=\"write-note-btn\", data-testid=\"client-card-123\", data-testid=\"approve-sign-btn\", data-testid=\"emr-queue-item-45\"."
+  },
+  "instructions_to_main_agent": [
+    "Build 'Nota Pro' as a JS React web app using standard component files (.js/.jsx).",
+    "Respect the Indigo (#5758E8) accent, off-white background (#F8F9FA in light, #0F1115 in dark), and rounded-xl containers.",
+    "Ensure both Light Mode and Dark Mode are seamlessly supported via Tailwind classes (dark:).",
+    "Implement clear bottom navigation for mobile view and collapsible sidebar for desktop.",
+    "Include full end-to-end interactive mock capabilities for Note Writer, Voice Input (simulated speech-to-text), EMR Smart Queue, Skill Studio, and Client Profile tabs.",
+    "Every interactive element must have a data-testid attribute."
+  ]
+}
