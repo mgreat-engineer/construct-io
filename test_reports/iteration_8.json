@@ -1,0 +1,31 @@
+{
+  "summary": "Verified the new multi-backend contract (non-owner replica returns 421 IMMEDIATELY, no proxying) and install-race guard. 26/26 backend tests pass in ~22s (test_iteration8_pods.py + updated test_iteration7_pods.py). Load-balancer simulation: 200 random-pod frame fetches + 20 click/type actions, 0 failures, unified X-Page-Url, median 83ms, p95 217ms, max retries seen = 7 (frontend budget 14). Failover: when owner's heartbeat is stale, next live backend atomically takes over on first request (200). Install race: BrowserManager.start() raises 503 while manager.installing is unfinished even if find_exe() returns a path. Frontend: /browser loads Demo EMR login via pro worker, frames continuously update (img src changes, URL 'demo-emr.nota/login' stable 15s), click+type ('Maya') worked, assistant answered 'This is the notaBH Demo EMR sign-in page...', Full screen toggle button present and does not reload (URL preserved after restore). Pro worker's browser left on Demo EMR. Second backend on :8002 killed at end.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration8_pods.py",
+    "/app/backend/tests/test_iteration7_pods.py",
+    "/app/test_reports/pytest/iteration8.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "pods.py:route() — if verify_session_token raises on a transient issue, the request falls through to call_next on a non-owning backend. Now that there's no proxy fallback, this would create a stray local session on the wrong pod. Depends(pro) will 401 the browser routes before that happens (so the data-plane bug is avoided), but consider failing fast with 401 here instead of relying on the route dependency.",
+    "pods.py:owner() — after 3 DuplicateKeyError/ seize attempts, the final read may still return None in theory, in which case it falls back to 'return mine' (dict built in-memory, never persisted). This can diverge from what any other replica sees. Low likelihood (needs 3 racing claims on a dead owner), but the fallback should re-read with a bounded wait or raise 503.",
+    "pods.py — ADDR falls back to socket.gethostbyname(socket.gethostname()) which can be 127.0.0.1. 'addr' is no longer used for proxying so this is harmless now, but consider dropping the field to avoid confusion (nothing in pods.py reads doc['addr'] after the fix).",
+    "frontend/src/lib/api.js — retries only on status 421. If the LB returns a 502/504 while an owner is briefly down between heartbeats, user sees an error toast. Could widen retry to include transient 5xx with same budget, or at least shorten the detection window.",
+    "browser.py:start() — install() is kicked off inside start() when find_exe() returns None AND no task is in flight (lines 76-80). On a fresh backend the install is already started in server.py startup, so this branch is for fallback. Good defense in depth.",
+    "browser.py:open_browser — while s['busy'] is True, requests with body (switch agency/url) silently return current state. Consider 409 for user-initiated switches.",
+    "test_iteration7_pods.py original — had assertions assuming proxy semantics (frame via P2 → 200, X-Page-Url unified across pods). Updated to the new 421 contract."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration7_pods.py",
+    "/app/backend/tests/test_iteration8_pods.py"
+  ],
+  "success_rate": {"backend": "100% (26/26)", "frontend": "100% of in-scope behaviors"},
+  "test_credentials": "Pro worker Clerk sign-in ticket via /app/backend/tests/ticket.py pro.worker+clerk_test@example.com",
+  "seed_data_creation": "None; TEST_ assistant_msgs auto-cleaned by session-scope fixture carried from iter7 file. Pro worker's cloud browser left on Demo EMR. Maya Rivera untouched. Second backend on :8002 killed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Start 2nd backend with: `cd /app/backend && NOTABH_PORT=8002 setsid nohup /etc/supervisor/emergent-env-exec /root/.venv/bin/uvicorn server:app --host 0.0.0.0 --port 8002 > /tmp/b2.log 2>&1 < /dev/null & disown` (needs setsid so the process survives bash tool teardown). Wait ~8s. Run: `cd /app/backend/tests && python -m pytest test_iteration8_pods.py test_iteration7_pods.py -v -n 0`. Always `pkill -f 'port 8002'` after. Clerk sign-in tickets are single-use; mint a fresh ticket for every browser_automation call via `python /app/backend/tests/ticket.py pro.worker+clerk_test@example.com`. The 421-on-non-owner contract is enforced in pods.py:route() (no proxy). Frontend retry budget: 14 attempts, 60ms apart (lib/api.js). Observed LB simulation median 83ms, p95 217ms, max retries 7.",
+  "rca of the issue": "Iteration 7 relied on pod-to-pod HTTP proxying (owner-forwarding via httpx inside pods.py). In production the pod CIDR dropped pod-to-pod traffic, so the proxy call waited 3s and then returned 421 — making every other frame fetch slow and ultimately error. Additionally, Chromium was launched before the on-boot playwright install finished, causing spawn ETXTBSY -> 503. New design (now verified): (a) pods.py no longer proxies — the non-owning replica returns 421 within ~85ms and sets no state locally; the frontend/LB retry budget (14 × 60ms = ~840ms) is enough to land on the owner in all 200 test iterations (max 7 retries observed). (b) browser.BrowserManager.start() checks `self.installing and not installing.done()` BEFORE find_exe(), guaranteeing the launch waits until the install subprocess exits. Verified in test_start_raises_503_while_installing_even_if_exe_exists."
+}

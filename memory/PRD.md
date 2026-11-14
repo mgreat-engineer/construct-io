@@ -57,7 +57,8 @@
 - Browser opens the last chosen agency's EMR (users.browser_agency_id, default newest agency); toolbar agency picker; "Sign in" uses the agency's saved login (POST /api/browser/login)
 - Cloud Browser page: assistant panel left 25%, browser 75%, Full screen button (100%); frames swap without flicker; single browser instance on the page
 - Assistant (POST /api/browser/ask, session_id, history in db.assistant_msgs encrypted): answers about the current page and work; learns worker-taught tips per EMR (db.emr_knowledge) which are also given to the no-skill AI agent
-- UNVERIFIED in production: pod-to-pod proxy reachability
+- Production RCA (/app/deployer-agent-docs/): pod-to-pod traffic on :8001 is dropped, so proxying was removed. Non-owning backend now returns 421 at once and the frontend retries (14x, 60ms) until the load balancer hits the owner. Relies on per-request load balancing
+- Chromium install starts at backend startup; launch is refused (503 "being set up") until the install finishes (fixes ETXTBSY). Still re-downloaded on every deploy because it is not in the image
 
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
