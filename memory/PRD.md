@@ -30,6 +30,16 @@
 - Clients have `emr_id`; auto-entry requires name + DOB + EMR ID to match, otherwise it stops and enters nothing
 - Tests: /app/backend/tests/test_rollback.py, /app/backend/tests/stress_check.py
 
+## Implemented (2026-06, rename + safeguards)
+- Brand is notaBH everywhere a user sees it (internal keys such as `nota-demo`, storage prefix and Stripe lookup keys unchanged). Landing hero says "enters and submits it in your EMR"; Pro+ = Everything in Pro + Runmila™ (coming soon, pricing text only)
+- Field encryption (core.py `DB`/`EncCollection`, Fernet with EMR_ENCRYPTION_KEY): clients (names, dob, address, emr_id, memory, goals), notes (text, input_text, address, versions[].text), documents (text, filename), sessions (address). Existing rows are encrypted at startup. Encrypted fields can't be queried or sorted in Mongo; only $set/$push/$setOnInsert are handled
+- Access trail (compliance.py `AccessLog` middleware) for /api/clients, notes, documents, sessions: who, action, ids, status, ip. No client details stored
+- Idle sign-out (IdleGuard.jsx, default 15 min, admin-set 5 to 60)
+- Client export (JSON) and permanent delete; admin retention settings; daily cron `.emergent/crons.yml` -> POST /api/cron/retention (WEBHOOK_CRON_SECRET)
+- Admin > Compliance tab: safeguards status, settings, outside-the-app checklist (BAAs, MFA, key management, backups, risk assessment, policies, training, SOC 2 audit), access trail, exports (evidence JSON, access CSV, audit CSV)
+- Not a certification: no BAAs are signed, note text and client memory go to the AI provider, the encryption key is a static env value
+- Tests: /app/backend/tests/test_compliance.py. Older tests (test_nota_api.py, test_iteration2.py) have 6 stale failures: they create clients without an EMR ID, publish without stress tests, or use an unreachable test EMR address
+
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live
