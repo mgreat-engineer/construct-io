@@ -18,6 +18,7 @@ export const CloudBrowser = ({ compact, className, onFrameMeta, actions, fill })
   const [extra, setExtra] = useState([]);
   const sid = useRef("");
   const opening = useRef(false);
+  const retryAt = useRef(0);
 
   const open = useCallback(async (body) => {
     if (opening.current) return;
@@ -28,7 +29,7 @@ export const CloudBrowser = ({ compact, className, onFrameMeta, actions, fill })
       setLive(data.live_url);
       setMeta({ url: data.url, busy: data.busy, agency_id: data.agency_id || "" });
       setErr("");
-    } catch (e) { setErr(errMsg(e)); if (body) toast.error(errMsg(e)); } finally { opening.current = false; }
+    } catch (e) { setErr(errMsg(e)); retryAt.current = Date.now() + 45000; if (body) toast.error(errMsg(e)); } finally { opening.current = false; }
   }, [api]);
 
   useEffect(() => {
@@ -39,7 +40,7 @@ export const CloudBrowser = ({ compact, className, onFrameMeta, actions, fill })
       try {
         const { data } = await api.get("/browser/status");
         if (!alive) return;
-        if (!data.open || data.sid !== sid.current) return open();
+        if (!data.open || data.sid !== sid.current) return Date.now() >= retryAt.current ? open() : undefined;
         setMeta({ url: data.url, busy: data.busy, agency_id: data.agency_id || "" });
       } catch { /* next tick retries */ }
     };

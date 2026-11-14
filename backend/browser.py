@@ -19,6 +19,9 @@ IDLE_SECS = 15 * 60
 MAX_SECS = 3 * 3600
 LIVE_JOBS = ["running", "needs_input", "paused"]
 http = httpx.AsyncClient(timeout=25)
+PAUSE = {"until": 0.0, "msg": ""}
+LIMIT_MSG = {"402": "The cloud browser plan has run out of browser minutes. Ask your notaBH administrator to upgrade the Browserbase plan.",
+             "429": "The cloud browser is busy right now (too many browsers open or starting). Try again in a minute."}
 
 
 def site_of(host: str) -> str:
@@ -78,6 +81,8 @@ async def ensure(user_id: str, role: str) -> dict:
                     return doc
             except HTTPException:
                 pass
+        if PAUSE["until"] > time.time():
+            raise HTTPException(503, PAUSE["msg"])
         try:
             got = await db.browser_sessions.find_one_and_update(
                 {"user_id": user_id, "session_id": sid, "$or": [{"lease": {"$lt": time.time()}}, {"lease": None}]},
@@ -95,7 +100,13 @@ async def ensure(user_id: str, role: str) -> dict:
             try:
                 s = await bb("POST", "/sessions", json=body)
                 keep = True
-            except HTTPException:
+            except HTTPException as e:
+                code = (e.headers or {}).get("X-BB-Status")
+                if code in LIMIT_MSG:
+                    PAUSE.update(until=time.time() + (300 if code == "402" else 45), msg=LIMIT_MSG[code])
+                    raise HTTPException(503, LIMIT_MSG[code])
+                if code not in ("400", "403"):
+                    raise
                 s = await bb("POST", "/sessions", json={**body, "keepAlive": False})
                 keep = False
                 logger.warning("Browserbase plan does not allow keepAlive; sessions end when the server disconnects")
