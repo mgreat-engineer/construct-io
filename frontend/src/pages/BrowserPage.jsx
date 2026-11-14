@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloudBrowser } from "@/components/CloudBrowser";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Empty } from "@/pages/_parts";
-import { useApi, errMsg, fmtDate } from "@/lib/api";
+import { useApi, errMsg, fmtDate, fmt12 } from "@/lib/api";
 
 const ACTIVE = ["running", "needs_input", "paused"];
 
@@ -81,7 +81,7 @@ export const QueuePanel = ({ jobs, paused, reload }) => {
         <div key={j.id} className="flex items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2.5" data-testid={`emr-queue-item-${j.id}`}>
           <div className="min-w-0">
             <p className="text-sm font-medium truncate">{j.test ? "Skill test" : `${j.client?.first_name || ""} ${j.client?.last_name || ""}`}</p>
-            <p className="text-xs text-muted-foreground">{j.kind === "summary" ? "Summary" : j.test ? "Demo EMR" : fmtDate(j.service_date)}{j.error ? ` · ${j.error}` : ""}</p>
+            <p className="text-xs text-muted-foreground">{j.kind === "summary" ? "Summary" : j.test ? "Demo EMR" : `${fmtDate(j.service_date)}${j.start ? ` · ${fmt12(j.start)}` : ""}`}{j.error ? ` · ${j.error}` : ""}</p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <StatusBadge status={j.status} />

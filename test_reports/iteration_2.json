@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 2 retest. Backend: new suite test_iteration2.py has 16 tests: 14 pass, and 2 fail because the admin teach->test flow still fails (the second failure follows from the first). Separately I ran the teach->test loop 6 times with ordinary plain-language descriptions, including the description from iteration 1. All 6 runs ended 'needs_attention' or 'failed'. With a description that names the exact Demo EMR labels (Submit/Submitted, Apply Signature, I attest), teach->test reached 'verified'. In that run publish returned 409 before the test and 200 after it, and DELETE on the published skill returned 409. Every other requested feature passed: DELETE of draft skills (200), 409 for published and seed skills, 404 across owners; duplicate check now uses start time (two same-day sessions both 'verified'); archived clients are left out of /home, /notes and /sessions; EMR URL SSRF checks (http, localhost, 127.0.0.1, 169.254.169.254, 10.x and [::1] give 422; example.com gives 200; PUT to 127.0.0.1 gives 422); /jobs shows one row per note; the conflict message uses 12-hour times ('2:00 PM–3:00 PM'); summary with a bad month gives 422; DELETE of a bad document id gives 404. UI sanity as pro.worker: home greeting renders, the note shows '1 version', the Skills page renders with no delete button on the seed skill, and the Cloud browser shows the frame (demo-emr.nota/login) and the agent panel. No page errors.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/skills/{id}/teach -> POST /api/skills/{id}/test", "issue": "Steps taught from ordinary plain-language descriptions still do not run: 0 of 6 runs reached 'verified'. The LLM makes up EMR labels that do not exist in the Demo EMR. Examples: click 'Save' (the runner's non-exact button match then clicks 'Save Draft') followed by wait_text 'Saved' (the page actually shows 'Submitted' or 'Draft'). Also click 'Open Chart', click 'Client' or click '{{client.first_name}} {{client.last_name}}' added after find_client, even though find_client already opens the chart. Also wait_text 'Client Chart' or 'New Note', click 'Sign' instead of 'Apply Signature', and a missing 'I attest' check. It only passes when the user's description names the exact labels.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/skills/{id}/publish", "issue": "Publish checks last_test_passed but not the version that was tested. If steps are edited (PUT) while a test job is running, the job later sets last_test_passed=True, so an untested version can be published. Fix: compare test_runs[-1].version with sk.version."},
+      {"endpoint": "PUT /api/skills/{id} (admin skill that is published)", "issue": "Editing sets status='draft' but keeps published_snapshot. Workers' GET /skills filters on status='published', so the skill disappears from their list. resolve_skill still uses the snapshot. The state is inconsistent."},
+      {"endpoint": "resolve_skill", "issue": "Uses find_one with no sort over admin skills that have a published snapshot. When more than one admin entry skill is published for the same emr_key, which one runs is not defined."},
+      {"endpoint": "build_ctx (test jobs)", "issue": "Test jobs use a random date within the last 400 days, always at 10:00, for the same client Jordan Testcase. As test runs pile up, date collisions make check_duplicate return needs_attention, so tests become flaky over time."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Cloud browser > Queue", "issues": ["Two jobs for the same client on the same day look identical (name and date only). Show the start time."]},
+      {"screen": "Cloud browser > Agent panel", "issues": ["The info log line 'Matched by name and date of birth' appears in the list as if it were a step. Minor."]},
+      {"screen": "Home", "issues": ["pro.worker has no first name, so the greeting shows only 'Hi'. Consider falling back to the email local part. Minor."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration2.py", "/app/backend/tests/loop_admin_teach.py", "/app/backend/tests/test_nota_api.py", "/app/test_reports/pytest/pytest_it2.xml"],
+  "action_items": [
+    "HIGH: Make teach output run against the real EMR screen. (a) For emr_key nota-demo, put the Demo EMR's real control labels in the prompt and tell the model to use only those labels: Search clients, Search, Progress Notes, New Note, Service Date, Start Time, End Time, Note Type, Note, Submit, Submitted, Sign Note, Signature Image, I attest, Apply Signature, Signed. Or capture ELEMS_JS from each Demo EMR page and include it. (b) After llm_json, remove any click step that comes right after find_client, since find_client already opens the chart. (c) Map 'Save' to 'Submit' and 'Saved' to 'Submitted' when the EMR has no 'Save' button, or make the 'entered' wait_text accept Submitted|Saved. (d) Add a case-insensitive link/text fallback in Runner.locate ('New note' vs 'New Note'). Then run /app/backend/tests/loop_admin_teach.py 4 times and aim for at least 3 of 4 verified.",
+    "Make publish require that the last passing test was on the current version.",
+    "Keep status 'published' when an admin edits a published skill (or track draft_steps separately), and sort resolve_skill deterministically.",
+    "Make the skill-test job date/time unique per job (for example start_time from the job id), so check_duplicate collisions do not make tests flaky over time."
+  ],
+  "critical_code_review_comments": [
+    "automation.py is about 700 lines (EMR runner, queue, jobs routes, skills routes). Split it into runner.py, jobs.py and skills.py.",
+    "Runner.locate's non-exact get_by_role('button', name=target) can click the wrong control ('Save' matches 'Save Draft'). Prefer exact matching, then a case-insensitive exact match, then the AI fallback.",
+    "publish_skill does not check the version of the last passing test (see backend minor issue).",
+    "list_jobs runs one notes.find_one per job (N+1). Batch it with $in."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration2.py", "/app/backend/tests/loop_admin_teach.py"],
+  "success_rate": {"backend": "88% (14/16 in test_iteration2.py; admin teach->test is 0/6 with natural descriptions and 1/1 with exact-label descriptions)", "frontend": "100% of the requested sanity checks"},
+  "test_credentials": "From /app/memory/test_credentials.md: pro.worker and nota.admin, with tokens from token_for() and UI tickets from ticket.py.",
+  "seed_data_creation": "Left one PUBLISHED admin skill on nota-demo: 'TEST_pub_it2' (id ed04cbfb-7c48-436c-b681-9022fd9ac612). DELETE is blocked for published skills; workers see it as read-only, and resolve_skill still finds the seed first. Also created TEST_Dup/TEST_Arch clients and sessions for pro.worker with 2028 dates, now archived, plus 2 verified Demo EMR notes for TEST_Dup. Loop draft skills were deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `cd /app/backend/tests && python -m pytest test_iteration2.py test_nota_api.py -n 0 -v`. To measure the teach pass rate, run `python loop_admin_teach.py 4` (it deletes its own drafts). /tmp/pub.py showed that an exact-label description passes and publishes. Only teach->test with natural descriptions is still open; everything else in this iteration passed.",
+  "rca of the issue": "Teach prompt (automation.py around line 613) gives DEMO_ENTRY_STEPS as an example 'for another EMR', so the LLM does not copy its labels. It guesses labels from the user's words instead ('save' becomes click Save / wait Saved), and when use_screen is off it never sees the real controls. Runner.locate then matches 'Save' to 'Save Draft' without exact matching, so the note stays a Draft and wait_text 'Saved' fails as needs_attention. LLM-added 'Open Chart' clicks after find_client point at elements that do not exist, and the AI fallback returns -1. To reproduce, run loop_admin_teach.py with the default description. To fix, give the model the real labels and normalize the steps as listed in the action items."
+}

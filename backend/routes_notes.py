@@ -47,10 +47,13 @@ async def format_for(agency: dict, kind: str, user_id: str) -> str:
     key = emr_key_of(agency)
     fkind = "summary" if kind == "summary" else "format"
     q = {"kind": fkind, "emr_key": {"$in": [key, "*"]}}
-    sk = await db.skills.find_one({**q, "owner": user_id, "status": {"$in": ["tested", "active"]}}) or \
-        await db.skills.find_one({**q, "status": "published", "program": agency.get("program_type")}) or \
-        await db.skills.find_one({**q, "status": "published"})
-    return (sk or {}).get("instructions") or (DEFAULT_SUMMARY_FMT if kind == "summary" else DEFAULT_NOTE_FMT)
+    sk = await db.skills.find_one({**q, "owner": user_id, "status": {"$in": ["tested", "active"]}})
+    if sk:
+        return sk["instructions"]
+    pub = {**q, "owner": "admin", "published_snapshot": {"$ne": None}}
+    sk = await db.skills.find_one({**pub, "program": agency.get("program_type")}, sort=[("published_at", -1)]) or \
+        await db.skills.find_one(pub, sort=[("published_at", -1)])
+    return ((sk or {}).get("published_snapshot") or {}).get("instructions") or (DEFAULT_SUMMARY_FMT if kind == "summary" else DEFAULT_NOTE_FMT)
 
 
 def note_public(n: dict) -> dict:
