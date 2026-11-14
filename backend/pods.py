@@ -5,19 +5,16 @@ import re
 import socket
 import time
 
-import httpx
 from fastapi import Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from pymongo.errors import DuplicateKeyError
 
 from core import db, new_id, logger
 
 POD_ID = new_id()
 ROUTED = re.compile(r"^/api/(browser/|skills/[^/]+/teach$)")
-HOP = "x-notabh-hop"
 ALIVE_SECS = 30
 PORT = os.environ.get("NOTABH_PORT", "8001")
-client = httpx.AsyncClient(timeout=httpx.Timeout(90, connect=3))
 
 
 def my_addr() -> str:
@@ -74,7 +71,7 @@ async def release_all():
 
 
 async def route(request: Request, call_next):
-    if not ROUTED.match(request.url.path) or request.method == "OPTIONS" or request.headers.get(HOP):
+    if not ROUTED.match(request.url.path) or request.method == "OPTIONS":
         return await call_next(request)
     from clerk_auth import verify_session_token
     auth = request.headers.get("authorization", "")
@@ -86,12 +83,4 @@ async def route(request: Request, call_next):
         return await call_next(request)
     if o["pod_id"] == POD_ID:
         return await call_next(request)
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")}
-    headers[HOP] = "1"
-    try:
-        r = await client.request(request.method, o["addr"] + request.url.path, params=request.query_params, headers=headers, content=await request.body())
-    except httpx.HTTPError as e:
-        logger.warning("could not reach the browser's server %s: %s", o["addr"], type(e).__name__)
-        return JSONResponse({"detail": "Reconnecting to your cloud browser. Try again."}, status_code=421)
-    keep = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "cache-control", "access-control-expose-headers") or k.lower().startswith("x-")}
-    return Response(content=r.content, status_code=r.status_code, headers=keep)
+    return JSONResponse({"detail": "Reconnecting to your cloud browser. Try again."}, status_code=421, headers={"Cache-Control": "no-store"})

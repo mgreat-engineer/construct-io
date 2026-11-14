@@ -70,10 +70,10 @@ class BrowserManager:
             if self.browser and self.browser.is_connected():
                 return
             self.sessions.clear()
+            if self.installing and not self.installing.done():
+                raise HTTPException(503, "The cloud browser is being set up on the server. Try again in a few minutes.")
             exe = self.find_exe()
             if not exe:
-                if self.installing and not self.installing.done():
-                    raise HTTPException(503, "The cloud browser is being set up on the server. Try again in a few minutes.")
                 if self.install_error:
                     logger.error("Retrying Chromium install after: %s", self.install_error)
                 self.installing = asyncio.create_task(self.install())

@@ -15,9 +15,9 @@ export function useApi() {
     });
     inst.interceptors.response.use(undefined, async (e) => {
       const c = e.config;
-      if (e.response?.status !== 421 || !c || (c._tries || 0) >= 8) throw e;
+      if (e.response?.status !== 421 || !c || (c._tries || 0) >= 14) throw e;
       c._tries = (c._tries || 0) + 1;
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 60));
       return inst(c);
     });
     return inst;

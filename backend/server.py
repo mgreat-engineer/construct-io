@@ -59,6 +59,8 @@ async def startup():
             logger.error(f"Stripe setup failed: {e}")
     asyncio.create_task(stripe_setup())
     await db.browser_owners.create_index("user_id", unique=True)
+    if not browser.manager.find_exe():
+        browser.manager.installing = asyncio.create_task(browser.manager.install())
     await pods.beat()
     app.state.beat = asyncio.create_task(pods.beat_loop())
     app.state.queue = asyncio.create_task(automation.queue_loop())
