@@ -68,13 +68,15 @@
 - Timing: Server-Timing header on browser routes, log lines "browser ... took Nms" (>500ms HTTP, >250ms WS actions)
 - UNVERIFIED in production: WebSocket through the production ingress
 
-## IN PROGRESS (2026-06): cloud browser moved to Browserbase — BLOCKED on valid keys
-- browser.py rewritten: one Browserbase session per user in db.browser_sessions (session_id, encrypted connect_url, domains, last_seen); keepAlive, allowedDomains = worker's EMR sites + app host; live view iframe (debuggerFullscreenUrl); Playwright connect_over_cdp from any backend copy; idle release after 15 min (reap_loop); recording via in-page listener + expose_binding
-- Removed: local Chromium, /frame /click /type /key /scroll /ws, 421 routing, lib/browserStream.js. Demo EMR now reached at public host (core.PUBLIC / demo_base())
-- Jobs polling: 12s, 2.5s only while a job is active, never while tab hidden
-- BLOCKER: saved BROWSERBASE_API_KEY / BROWSERBASE_PROJECT_ID return 401 (values are 16 and 15 chars; real key starts bb_live_, project id is a 36-char UUID). User skipped the re-entry card. NOTHING on the Browserbase path has been run successfully; cloud browser, auto-entry, skill tests and recording are broken in preview until valid keys are saved. DO NOT PUBLISH in this state
-- Manual check script: /app/backend/tests/bb_check.py. Older pods/ws tests (test_iteration7-9) are obsolete
-- Compliance: add Browserbase BAA to checklist (not done yet)
+## Implemented (2026-06): cloud browser on Browserbase
+- browser.py: one Browserbase session per user in db.browser_sessions (session_id, encrypted connect_url, domains, last_seen, agency_id, recording); keepAlive, allowedDomains = worker's EMR sites + app host, recordSession/logSession off; live view iframe (debuggerFullscreenUrl); Playwright connect_over_cdp from any backend copy (pod-local connection cache only); idle release after 15 min (reap_loop), hard cap 3h
+- Removed: local Chromium, /frame /click /type /key /scroll /ws, 421 routing, lib/browserStream.js. Demo EMR reached at public host (core.PUBLIC learned from request host; demo_base())
+- Recording: in-page listener + expose_binding -> rec_events -> steps_from(); password never recorded
+- Polling: /browser/status 5s visible-only; jobs 12s, 2.5s only while a job is active
+- Tested in preview (iteration_10 + manual): open 1.3-1.9s, reuse 0.2s, two backend copies no 421, skill test, 4 stress tests, note approve->verified, no-skill agent, recording
+- Not verified: typing inside the live-view iframe by an automated test; production; real EMR logins
+- Limits: Browserbase project concurrency is 3 sessions; BAA with Browserbase required before real client data (Compliance checklist item baa_browser)
+- Check script: /app/backend/tests/bb_check.py
 
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

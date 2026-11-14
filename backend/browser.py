@@ -91,7 +91,7 @@ async def ensure(user_id: str, role: str) -> dict:
             if sid:
                 await release(sid)
             body = {"projectId": os.environ["BROWSERBASE_PROJECT_ID"], "keepAlive": True, "timeout": MAX_SECS,
-                    "browserSettings": {"viewport": VIEW, "allowedDomains": want, "blockAds": True}, "userMetadata": {"app": "notabh"}}
+                    "browserSettings": {"viewport": VIEW, "allowedDomains": want, "blockAds": True, "recordSession": False, "logSession": False}, "userMetadata": {"app": "notabh"}}
             try:
                 s = await bb("POST", "/sessions", json=body)
                 keep = True
