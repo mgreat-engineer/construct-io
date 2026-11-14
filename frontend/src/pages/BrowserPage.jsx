@@ -7,17 +7,32 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloudBrowser } from "@/components/CloudBrowser";
 import { BrowserAssistant } from "@/components/BrowserAssistant";
 import { cn } from "@/lib/utils";
+import { stream, JOBS_EVENT } from "@/lib/browserStream";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Empty } from "@/pages/_parts";
 import { useApi, errMsg, fmtDate, fmt12 } from "@/lib/api";
 
 const ACTIVE = ["running", "needs_input", "paused"];
 
+// Refreshes when the server pushes a change; slow polling is only a safety net and stops while the tab is hidden.
+const watch = (load, ms) => {
+  let last = 0;
+  const run = () => { last = Date.now(); load(); };
+  const tick = () => { if (!document.hidden && Date.now() - last >= (stream.live ? ms : 3000)) run(); };
+  const seen = () => { if (!document.hidden) run(); };
+  run();
+  const t = setInterval(tick, 1000);
+  window.addEventListener(JOBS_EVENT, run);
+  document.addEventListener("visibilitychange", seen);
+  return () => { clearInterval(t); window.removeEventListener(JOBS_EVENT, run); document.removeEventListener("visibilitychange", seen); };
+};
+const useLive = (load, ms) => useEffect(() => watch(load, ms), [load, ms]);
+
 export const useJobs = () => {
   const api = useApi();
   const [data, setData] = useState({ jobs: [], paused: false });
   const load = useCallback(() => api.get("/jobs").then((r) => setData(r.data)).catch(() => {}), [api]);
-  useEffect(() => { load(); const t = setInterval(load, 2000); return () => clearInterval(t); }, [load]);
+  useLive(load, 12000);
   return { ...data, load };
 };
 
@@ -28,11 +43,9 @@ export const AgentPanel = ({ jobId }) => {
   useEffect(() => {
     if (!jobId) return setJ(null);
     const load = () => api.get(`/jobs/${jobId}`).then((r) => setJ(r.data)).catch(() => {});
-    load();
-    const t = setInterval(load, 1200);
-    return () => clearInterval(t);
+    return watch(load, 12000);
   }, [api, jobId]);
-  const act = async (a, body) => { try { await api.post(`/jobs/${jobId}/${a}`, body); } catch (e) { toast.error(errMsg(e)); } };
+  const act = async (a, body) => { try { await api.post(`/jobs/${jobId}/${a}`, body); window.dispatchEvent(new Event(JOBS_EVENT)); } catch (e) { toast.error(errMsg(e)); } };
   if (!j) return <Empty testId="agent-idle">Agent is idle.</Empty>;
   const pct = j.total_steps ? Math.round((100 * ((j.current_step ?? -1) + 1)) / j.total_steps) : 0;
   return (

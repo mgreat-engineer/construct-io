@@ -1,19 +1,24 @@
 import asyncio
+import base64
 import glob
 import json
 import ipaddress
 import os
 import sys
+import time
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
-from core import db, now, new_id, pro, decrypt, llm_json, DEMO_EMR_BASE, EMRS, logger
+from core import db, now, new_id, pro, is_pro, decrypt, llm_json, DEMO_EMR_BASE, EMRS, logger
+import pods
 
 router = APIRouter(prefix="/api/browser")
 VIEW = {"width": 1280, "height": 800}
 MAX_SESSIONS = 6
+FRAME_GAP = 0.1
+IDLE_CLOSE_SECS = 20 * 60
 
 
 HOSTS: dict[str, bool] = {}
@@ -113,7 +118,7 @@ class BrowserManager:
             await self.close(oldest[0])
         ctx = await self.browser.new_context(viewport=VIEW, accept_downloads=False)
         s = {"ctx": ctx, "allowed": await self.allowed_for(user_id, role), "recording": None, "last": now(), "busy": False,
-             "blocked": []}
+             "blocked": [], "viewers": set(), "seen": time.monotonic(), "cdp": None, "casting": False, "frame": None}
 
         async def guard(route):
             req = route.request
@@ -151,6 +156,28 @@ class BrowserManager:
                 await s["ctx"].close()
             except Exception:
                 pass
+
+    def notify(self, user_id: str, msg: dict):
+        s = self.sessions.get(user_id)
+        for v in (s or {}).get("viewers", ()):
+            v.push(msg)
+
+    async def warm(self):
+        try:
+            if self.installing:
+                await self.installing
+            await self.start()
+            logger.info("Cloud browser is warm")
+        except Exception as e:
+            logger.info("Cloud browser not warm yet: %s", getattr(e, "detail", e))
+
+    async def reap_loop(self):
+        while True:
+            await asyncio.sleep(60)
+            for uid, s in list(self.sessions.items()):
+                if not s["viewers"] and not s.get("busy") and time.monotonic() - s["seen"] > IDLE_CLOSE_SECS:
+                    logger.info("Closing idle cloud browser")
+                    await self.close(uid)
 
 
 manager = BrowserManager()
@@ -196,8 +223,101 @@ class GotoIn(BaseModel):
 
 async def sess(m: dict):
     s = await manager.get(m["user_id"], m["role"])
-    s["last"] = now()
+    s["last"], s["seen"] = now(), time.monotonic()
     return s
+
+
+def shown_url(s: dict) -> str:
+    return s["page"].url.replace("http://localhost:8001/api/demo-emr", "demo-emr.nota")
+
+
+class Viewer:
+    def __init__(self, ws: WebSocket):
+        self.ws, self.frame, self.texts, self.event = ws, None, [], asyncio.Event()
+
+    def push(self, msg: dict):
+        self.texts.append(json.dumps(msg))
+        self.event.set()
+
+
+async def cast(s: dict, w: int | None = None, h: int | None = None):
+    """Live picture of the page: Chromium pushes a JPEG whenever the page changes."""
+    size = (w, h) if w else s.get("cast_size") or (VIEW["width"], VIEW["height"])
+    if s["casting"] and size == s.get("cast_size"):
+        return
+    cdp = s["cdp"]
+    if cdp is None:
+        cdp = s["cdp"] = await s["ctx"].new_cdp_session(s["page"])
+
+        def on_frame(e):
+            s["frame"] = base64.b64decode(e["data"])
+            for v in s["viewers"]:
+                v.frame = s["frame"]
+                v.event.set()
+
+            async def ack():
+                await asyncio.sleep(FRAME_GAP)
+                try:
+                    await cdp.send("Page.screencastFrameAck", {"sessionId": e["sessionId"]})
+                except Exception:
+                    pass
+            asyncio.create_task(ack())
+        cdp.on("Page.screencastFrame", on_frame)
+    elif s["casting"]:
+        await cdp.send("Page.stopScreencast")
+    s["cast_size"], s["casting"] = size, True
+    await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, "maxWidth": size[0], "maxHeight": size[1], "everyNthFrame": 1})
+
+
+async def cast_stop(s: dict):
+    if s["casting"] and not s["viewers"]:
+        s["casting"] = False
+        try:
+            await s["cdp"].send("Page.stopScreencast")
+        except Exception:
+            pass
+
+
+async def do_click(s: dict, x: float, y: float):
+    if s["recording"] is not None:
+        d = await s["page"].evaluate(DESCRIBE_JS, [x, y])
+        if d and d["tag"] not in ("input", "textarea") or (d and d.get("type") in ("checkbox", "submit", "button")):
+            act = "check" if d.get("type") == "checkbox" else ("click" if d["tag"] != "select" else "select")
+            s["recording"].append({"action": act, "target": target_of(d), "note": f"Click {target_of(d)}"})
+        s["focus"] = d
+    await s["page"].mouse.click(x, y)
+
+
+async def do_type(s: dict, text: str):
+    await s["page"].keyboard.type(text[:5000], delay=0 if len(text) > 20 else 5)
+    if s["recording"] is not None and s.get("focus"):
+        tgt = target_of(s["focus"])
+        last = s["recording"][-1] if s["recording"] else None
+        if last and last["action"] == "fill" and last["target"] == tgt:
+            last["value"] += text
+        elif s["focus"].get("type") == "password":
+            if not (last and last["action"] == "login"):
+                s["recording"].append({"action": "login", "note": "Log in with the saved EMR login"})
+        else:
+            s["recording"].append({"action": "fill", "target": tgt, "value": text, "note": f"Type into {tgt}"})
+
+
+KEYS = ("Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight")
+
+
+async def do_key(s: dict, key: str):
+    if key not in KEYS:
+        raise HTTPException(422, "Key not allowed")
+    await s["page"].keyboard.press(key)
+
+
+def do_nav(s: dict, what: str):
+    async def run():
+        try:
+            await (s["page"].go_back(wait_until="commit") if what == "back" else s["page"].reload(wait_until="commit"))
+        except Exception as e:
+            logger.info("browser %s failed: %s", what, str(e)[:120])
+    asyncio.create_task(run())
 
 
 class OpenIn(BaseModel):
@@ -215,9 +335,9 @@ async def active_agency(m: dict) -> dict | None:
     return next((a for a in ags if a["id"] == u.get("browser_agency_id")), ags[-1] if ags else None)
 
 
-async def go(s: dict, url: str):
+async def go(s: dict, url: str, wait: str = "commit"):
     try:
-        await s["page"].goto(url, wait_until="domcontentloaded", timeout=25000)
+        await s["page"].goto(url, wait_until=wait, timeout=25000)
     except Exception as e:
         raise HTTPException(422, "That address isn't one of your EMR addresses" if "ERR_FAILED" in str(e) or "aborted" in str(e).lower() else "Couldn't open the page")
 
@@ -240,10 +360,117 @@ async def open_browser(body: OpenIn | None = None, m: dict = Depends(pro)):
         s["agency_id"] = None
         await go(s, body.url)
     elif s["page"].url in ("about:blank", ""):
-        a = await active_agency(m)
-        s["agency_id"] = a and a["id"]
-        await go(s, login_url_of(a) if a else DEMO_EMR_BASE + "/login")
+        await open_default(s, m)
     return {"url": s["page"].url, "agency_id": s.get("agency_id")}
+
+
+async def open_default(s: dict, m: dict):
+    a = await active_agency(m)
+    s["agency_id"] = a and a["id"]
+    try:
+        await go(s, login_url_of(a) if a else DEMO_EMR_BASE + "/login")
+    except HTTPException as e:
+        logger.info("default EMR did not open: %s", e.detail)
+
+
+@router.websocket("/ws")
+async def ws(sock: WebSocket):
+    await sock.accept()
+    try:
+        from clerk_auth import verify_session_token
+        first = await asyncio.wait_for(sock.receive_json(), 10)
+        uid = verify_session_token(str(first.get("token") or ""))["sub"]
+        m = await db.users.find_one({"user_id": uid}, {"_id": 0})
+        if not m or not m.get("role") or not is_pro(m):
+            return await sock.close(4403)
+    except Exception:
+        return await sock.close(4401)
+    if (await pods.owner(uid))["pod_id"] != pods.POD_ID:
+        return await sock.close(4421)
+    v, st = Viewer(sock), {"s": None}
+
+    async def attach():
+        t0 = time.monotonic()
+        s = await manager.get(uid, m["role"])
+        if st["s"] is not s:
+            if st["s"]:
+                st["s"]["viewers"].discard(v)
+            s["viewers"].add(v)
+            st["s"] = s
+            await cast(s)
+            if s["frame"]:
+                v.frame = s["frame"]
+                v.event.set()
+            if s["page"].url in ("about:blank", ""):
+                asyncio.create_task(open_default(s, m))
+            logger.info("browser ws attach %dms", (time.monotonic() - t0) * 1000)
+        return s
+
+    async def sender():
+        while True:
+            await v.event.wait()
+            v.event.clear()
+            texts, v.texts = v.texts, []
+            for t in texts:
+                await sock.send_text(t)
+            f, v.frame = v.frame, None
+            if f:
+                await sock.send_bytes(f)
+
+    async def ticker():
+        last, n = None, 0
+        while True:
+            s = st["s"]
+            if s is None or manager.sessions.get(uid) is not s or s["page"].is_closed():
+                s = await attach()
+            s["seen"] = time.monotonic()
+            meta = {"t": "meta", "url": shown_url(s), "busy": bool(s.get("busy")), "agency": s.get("agency_id") or ""}
+            if meta != last:
+                last = meta
+                v.push(meta)
+            n += 1
+            if n % 50 == 0:
+                v.push({"t": "ping"})
+            await asyncio.sleep(0.5)
+
+    tasks = []
+    try:
+        try:
+            await attach()
+        except HTTPException as e:
+            await sock.send_text(json.dumps({"t": "error", "msg": e.detail}))
+            return await sock.close(4503)
+        tasks = [asyncio.create_task(sender()), asyncio.create_task(ticker())]
+        while True:
+            msg = await sock.receive_json()
+            s, t0, kind = st["s"], time.monotonic(), msg.get("t")
+            try:
+                if kind == "resize":
+                    w = max(320, min(VIEW["width"], int(msg["w"])))
+                    await cast(s, w, round(w * VIEW["height"] / VIEW["width"]))
+                elif kind == "click":
+                    await do_click(s, float(msg["x"]), float(msg["y"]))
+                elif kind == "type":
+                    await do_type(s, str(msg["text"]))
+                elif kind == "key":
+                    await do_key(s, str(msg["key"]))
+                elif kind == "scroll":
+                    await s["page"].mouse.wheel(0, float(msg["dy"]))
+                elif kind in ("back", "reload"):
+                    do_nav(s, kind)
+            except Exception as e:
+                logger.info("browser ws %s failed: %s", kind, str(e)[:160])
+            dt = (time.monotonic() - t0) * 1000
+            if dt > 250:
+                logger.info("browser ws %s took %dms", kind, dt)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        for t in tasks:
+            t.cancel()
+        if st["s"]:
+            st["s"]["viewers"].discard(v)
+            await cast_stop(st["s"])
 
 
 @router.post("/login")
@@ -259,7 +486,7 @@ async def login(m: dict = Depends(pro)):
         raise HTTPException(422, f"Save your {a.get('emr_name') or 'EMR'} login for {a['name']} in Workspace first")
     url = login_url_of(a)
     if site_of(urlparse(s["page"].url).hostname or "") != site_of(urlparse(url).hostname or "") or not await s["page"].locator("input[type=password]").count():
-        await go(s, url)
+        await go(s, url, "domcontentloaded")
 
     async def quiet(*_):
         return None
@@ -326,7 +553,7 @@ async def ask(body: AskIn, m: dict = Depends(pro)):
     hist = await db.assistant_msgs.find({"user_id": m["user_id"], "session_id": body.session_id}, {"_id": 0}).sort("at", 1).to_list(200)
     talk = "\n".join(f"{h['role']}: {h['text'][:600]}" for h in hist[-8:]) or "none"
     try:
-        out = await llm_json(ASSIST_SYS, f"What the worker has taught you about this EMR:\n" + ("\n".join(f"- {f['text']}" for f in facts) or "nothing yet")
+        out = await llm_json(ASSIST_SYS, "What the worker has taught you about this EMR:\n" + ("\n".join(f"- {f['text']}" for f in facts) or "nothing yet")
                              + f"\n\nConversation so far:\n{talk}\n\nCurrent screen:\n{screen}\n\nWorker: {q}")
         answer, learn = str(out.get("answer") or "").strip(), out.get("learn")
     except Exception:
@@ -362,48 +589,34 @@ async def forget(kid: str, m: dict = Depends(pro)):
 @router.get("/frame")
 async def frame(m: dict = Depends(pro)):
     s = await sess(m)
-    img = await s["page"].screenshot(type="jpeg", quality=60)
-    disp = s["page"].url.replace("http://localhost:8001/api/demo-emr", "demo-emr.nota")
+    img = s["frame"] if s["casting"] and s["frame"] else None
+    if img is None:
+        try:
+            img = await asyncio.wait_for(s["page"].screenshot(type="jpeg", quality=60, animations="disabled", caret="initial"), 3)
+        except Exception:
+            img = s["frame"]
+        if img is None:
+            raise HTTPException(503, "The page is still loading")
     return Response(content=img, media_type="image/jpeg",
-                    headers={"X-Page-Url": disp, "X-Busy": "1" if s.get("busy") else "0", "X-Agency": s.get("agency_id") or "", "Cache-Control": "no-store",
+                    headers={"X-Page-Url": shown_url(s), "X-Busy": "1" if s.get("busy") else "0", "X-Agency": s.get("agency_id") or "", "Cache-Control": "no-store",
                              "Access-Control-Expose-Headers": "X-Page-Url, X-Busy, X-Agency"})
 
 
 @router.post("/click")
 async def click(p: Point, m: dict = Depends(pro)):
-    s = await sess(m)
-    if s["recording"] is not None:
-        d = await s["page"].evaluate(DESCRIBE_JS, [p.x, p.y])
-        if d and d["tag"] not in ("input", "textarea") or (d and d.get("type") in ("checkbox", "submit", "button")):
-            act = "check" if d.get("type") == "checkbox" else ("click" if d["tag"] != "select" else "select")
-            s["recording"].append({"action": act, "target": target_of(d), "note": f"Click {target_of(d)}"})
-        s["focus"] = d
-    await s["page"].mouse.click(p.x, p.y)
+    await do_click(await sess(m), p.x, p.y)
     return {"ok": True}
 
 
 @router.post("/type")
 async def type_text(t: TypeIn, m: dict = Depends(pro)):
-    s = await sess(m)
-    await s["page"].keyboard.type(t.text, delay=10)
-    if s["recording"] is not None and s.get("focus"):
-        tgt = target_of(s["focus"])
-        last = s["recording"][-1] if s["recording"] else None
-        if last and last["action"] == "fill" and last["target"] == tgt:
-            last["value"] += t.text
-        elif s["focus"].get("type") == "password":
-            s["recording"].append({"action": "login", "note": "Log in with the saved EMR login"})
-        else:
-            s["recording"].append({"action": "fill", "target": tgt, "value": t.text, "note": f"Type into {tgt}"})
+    await do_type(await sess(m), t.text)
     return {"ok": True}
 
 
 @router.post("/key")
 async def key(k: KeyIn, m: dict = Depends(pro)):
-    s = await sess(m)
-    if k.key not in ("Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"):
-        raise HTTPException(422, "Key not allowed")
-    await s["page"].keyboard.press(k.key)
+    await do_key(await sess(m), k.key)
     return {"ok": True}
 
 
@@ -417,10 +630,7 @@ async def scroll(sc: ScrollIn, m: dict = Depends(pro)):
 @router.post("/nav/{what}")
 async def nav(what: str, m: dict = Depends(pro)):
     s = await sess(m)
-    if what == "back":
-        await s["page"].go_back()
-    elif what == "reload":
-        await s["page"].reload()
+    do_nav(s, "back" if what == "back" else "reload")
     return {"url": s["page"].url}
 
 

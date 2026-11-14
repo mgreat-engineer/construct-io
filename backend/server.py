@@ -64,6 +64,8 @@ async def startup():
     await pods.beat()
     app.state.beat = asyncio.create_task(pods.beat_loop())
     app.state.queue = asyncio.create_task(automation.queue_loop())
+    app.state.warm = asyncio.create_task(browser.manager.warm())
+    app.state.reap = asyncio.create_task(browser.manager.reap_loop())
 
 
 @app.on_event("shutdown")

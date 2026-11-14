@@ -402,6 +402,7 @@ async def run_job(job_id):
 
     async def log(level, msg, step=None):
         await job_log(job_id, level, msg, step)
+        manager.notify(job["user_id"], {"t": "jobs"})
 
     try:
         if job.get("test"):
@@ -489,6 +490,7 @@ async def run_job(job_id):
         if s:
             s["busy"] = False
     await db.jobs.update_one({"id": job_id}, {"$set": {"status": final, "finished_at": now()}})
+    manager.notify(job["user_id"], {"t": "jobs"})
     if job.get("note_id"):
         n = await db.notes.find_one({"id": job["note_id"]}, {"entry_status": 1})
         await set_note_entry(job["note_id"], final if final != "cancelled" else "ready", None)

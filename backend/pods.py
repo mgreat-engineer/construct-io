@@ -82,5 +82,11 @@ async def route(request: Request, call_next):
     except Exception:
         return await call_next(request)
     if o["pod_id"] == POD_ID:
-        return await call_next(request)
+        t0 = time.monotonic()
+        resp = await call_next(request)
+        ms = (time.monotonic() - t0) * 1000
+        resp.headers["Server-Timing"] = f"app;dur={ms:.0f}"
+        if ms > 500:
+            logger.info("browser %s %s took %dms", request.method, request.url.path, ms)
+        return resp
     return JSONResponse({"detail": "Reconnecting to your cloud browser. Try again."}, status_code=421, headers={"Cache-Control": "no-store"})
