@@ -86,8 +86,8 @@ export default function Admin() {
       <PageHead title="Admin" />
       <Tabs defaultValue="studio">
         <div className="overflow-x-auto -mx-4 px-4 mb-6"><TabsList>{tabs.map(([k, l]) => <TabsTrigger key={k} value={k} data-testid={`admin-tab-${k}`}>{l}</TabsTrigger>)}</TabsList></div>
-        <TabsContent value="studio"><SkillStudio embedded filter={(k) => k.kind === "entry"} /></TabsContent>
-        <TabsContent value="published"><SkillStudio embedded filter={(k) => k.status === "published"} /></TabsContent>
+        <TabsContent value="studio"><SkillStudio embedded agentTest filter={(k) => k.kind === "entry"} /></TabsContent>
+        <TabsContent value="published"><SkillStudio embedded filter={(k) => !!k.live_version} /></TabsContent>
         <TabsContent value="formats"><SkillStudio embedded filter={(k) => k.kind !== "entry"} /></TabsContent>
         <TabsContent value="subs"><Subs /></TabsContent>
         <TabsContent value="health"><Health /></TabsContent>

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import json
 import random
 import re
@@ -12,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from core import (db, now, new_id, clean, pro, require_role, decrypt, get_object, llm_json, llm_text,
                   audit, logger, DEMO_EMR_KEY, DEMO_EMR_BASE)
 from browser import manager
+from demo_emr import mrn
 
 router = APIRouter(prefix="/api")
 RUNNING: dict[str, asyncio.Task] = {}
@@ -71,6 +73,9 @@ async def seed_skills():
         await db.skills.insert_one(doc)
 
 
+from agent import dismiss_popup, goal_loop  # noqa: E402
+
+
 # ---------------- executor ----------------
 class StepError(Exception):
     def __init__(self, kind, msg):
@@ -80,6 +85,23 @@ class StepError(Exception):
 
 class Stop(Exception):
     pass
+
+
+class Restart(Exception):
+    pass
+
+
+class Resume(Exception):
+    def __init__(self, mark):
+        self.mark = mark
+
+
+SCENARIOS = {
+    "wrong_client": ["Wrong client", "The EMR ID number doesn't match. The agent must stop and enter nothing."],
+    "expired_login": ["Expired login", "The EMR signs out mid-note. The agent must sign in again and finish."],
+    "popup": ["Surprise popup", "A notice covers the note form. The agent must close it and finish."],
+    "changed_button": ["Changed button", "Buttons are renamed. The agent must find the right ones and finish."],
+}
 
 
 def render(v, ctx):
@@ -102,14 +124,47 @@ def norm(s):
     return re.sub(r"\s+", " ", s or "").strip()
 
 
-ELEMS_JS = """() => { const els=[...document.querySelectorAll('a,button,input,select,textarea')].filter(e=>e.offsetParent!==null).slice(0,80);
+ELEMS_JS = """() => { const els=[...document.querySelectorAll('a,button,input,select,textarea')].filter(e=>e.offsetParent!==null&&e.type!=='hidden').slice(0,80);
 return els.map((e,i)=>{e.setAttribute('data-nota-idx',i); let l=''; if(e.id){const x=document.querySelector(`label[for="${e.id}"]`); if(x) l=x.innerText.trim()}
-return {i, tag:e.tagName.toLowerCase(), type:e.type||'', label:l, text:(e.innerText||e.value||'').trim().slice(0,50), name:e.name||'', placeholder:e.placeholder||''}})}"""
+const f=['INPUT','TEXTAREA','SELECT'].includes(e.tagName); const btn=['submit','button'].includes(e.type);
+const o={i, tag:e.tagName.toLowerCase(), type:e.type||'', label:l, text:(f?(btn?e.value||'':''):(e.innerText||'')).trim().slice(0,50), name:e.name||'', placeholder:e.placeholder||''};
+if(e.tagName==='SELECT') o.options=[...e.options].map(x=>x.text).slice(0,12);
+if(f&&!btn&&e.type!=='password'&&e.type!=='file') o.filled=e.type==='checkbox'?e.checked:!!e.value;
+return o})}"""
 
 
 class Runner:
     def __init__(self, job, page, ctx, sig, log):
         self.job, self.page, self.ctx, self.sig, self.log = job, page, ctx, sig, log
+        self.entered = self.client_ok = self.filled = self.agent = False
+        page.set_default_timeout(8000)
+
+    def has(self, action=None, mark=None):
+        return any((action and x.get("action") == action) or (mark and x.get("mark") == mark) for x in self.job.get("steps") or [])
+
+    async def step(self, st):
+        for n in range(3):
+            try:
+                return await self.do(st)
+            except (Stop, Restart, Resume):
+                raise
+            except StepError as e:
+                if e.kind != "needs_attention":
+                    raise
+                err = e
+            except Exception as e:
+                logger.info("step failed: %s", str(e)[:200])
+                err = StepError("needs_attention", f"“{st.get('note') or st['action']}” didn't work on the EMR screen. Check the EMR before trying again.")
+            if n == 2 or not await self.heal(st):
+                raise err
+
+    async def heal(self, st):
+        if st["action"] not in ("login", "goto") and await self.page.locator("input[type=password]").count():
+            if self.entered and not self.has(action="check_duplicate"):
+                return False
+            await self.log("heal", "The EMR signed out. Signing in again and starting this note over safely")
+            raise Restart()
+        return await dismiss_popup(self)
 
     async def locate(self, target, kind, note=""):
         p = self.page
@@ -128,17 +183,24 @@ class Runner:
                     return c.first
             except Exception:
                 pass
+        if await p.locator("input[type=password]").count():
+            raise StepError("needs_attention", "The EMR is showing its sign-in page")
         # Look at the screen's controls and let the AI choose
         els = await p.evaluate(ELEMS_JS)
         await self.log("info", f"Looking for “{target}” on screen")
         try:
-            out = await llm_json("You operate a web form for a behavioral health worker. Choose the element that fulfils the step.",
-                                 f"Step: {kind} '{target}' ({note}).\nVisible elements: {json.dumps(els)}\nReturn {{\"index\": number or -1}}.")
+            out = await llm_json("You operate an EMR web form for a behavioral health worker. A taught step names a control that may have been renamed. "
+                                 "Choose the element with the same purpose.",
+                                 f"Step: {kind} '{target}' ({note}).\nVisible elements: {json.dumps(els)}\n"
+                                 "Return -1 if no element clearly has the same purpose. Never choose a control that deletes, cancels, discards or only saves a draft "
+                                 f"unless the step asks for that.\nReturn {{\"index\": number or -1}}.")
             idx = int(out.get("index", -1))
         except Exception:
             idx = -1
-        if idx < 0:
+        if not 0 <= idx < len(els):
             raise StepError("needs_attention", f"Couldn't find “{target}” on the EMR screen")
+        found = els[idx].get("label") or els[idx].get("text") or els[idx].get("name")
+        await self.log("heal", f"“{target}” looked different on screen. Used “{found}” instead")
         return p.locator(f'[data-nota-idx="{idx}"]')
 
     async def settle(self):
@@ -199,7 +261,7 @@ class Runner:
             await el.check()
         elif a == "click":
             el = await self.locate(tgt, "click", st.get("note", ""))
-            await el.click()
+            await el.click(timeout=6000)
             await self.settle()
         elif a == "upload_signature":
             el = await self.locate(tgt, "upload", st.get("note", ""))
@@ -216,24 +278,34 @@ class Runner:
         elif a == "find_client":
             c = self.ctx["client"]
             dobs = {c["dob"], us(c["dob"])}
+            eid = norm(c.get("emr_id")).lower()
+            if not eid:
+                raise StepError("needs_attention", "Add this client's EMR ID number in Nota first. Nothing was entered.")
+            eid_rx = re.compile(rf"(?<![\w-]){re.escape(eid)}(?![\w-])")
             box = p.get_by_label(re.compile(r"search", re.I))
             if not await p.locator("tr", has_text=c["last_name"]).count() and await box.count():
                 await box.first.fill(c["last_name"])
                 await box.first.press("Enter")
                 await self.settle()
             rows = p.locator("tr")
-            matches = []
+            matches, near = [], 0
             for i in range(await rows.count()):
                 t = (await rows.nth(i).inner_text()).lower()
                 if c["first_name"].lower() in t and c["last_name"].lower() in t and any(d.lower() in t for d in dobs):
-                    matches.append(rows.nth(i))
+                    if eid_rx.search(t):
+                        matches.append(rows.nth(i))
+                    else:
+                        near += 1
+            if not matches and near:
+                raise StepError("needs_attention", "A client with this name and date of birth is in the EMR, but the EMR ID number doesn't match. Nothing was entered.")
             if not matches:
-                raise StepError("needs_attention", "Client not found in the EMR with this name and date of birth")
+                raise StepError("needs_attention", "Client not found in the EMR with this name, date of birth and EMR ID number. Nothing was entered.")
             if len(matches) > 1:
                 raise StepError("needs_attention", "More than one EMR client matches. Choose the right one manually.")
-            await self.log("info", "Matched by name and date of birth")
-            await matches[0].get_by_role("link").first.click()
+            await self.log("info", "Matched by name, date of birth and EMR ID number")
+            await matches[0].get_by_role("link").first.click(timeout=6000)
             await self.settle()
+            self.client_ok = True
         elif a == "check_duplicate":
             n = self.ctx["note"]
             rows = p.locator("tr").filter(has_text=us(n["service_date"])).filter(has_text=n["type_label"])
@@ -243,9 +315,13 @@ class Runner:
                 await rows.first.get_by_role("link").first.click()
                 await self.settle()
                 body = norm(await self.text())
-                if norm(n["text"])[:120] in body and "Signed" in body:
-                    await self.log("ok", "This note is already in the EMR and signed")
-                    raise Stop()
+                if norm(n["text"])[:120] in body:
+                    if "Signed" in body:
+                        await self.log("ok", "This note is already in the EMR and signed")
+                        raise Stop()
+                    if re.search(r"\bSubmitted\b", body) and (self.agent or self.has(mark="entered")):
+                        await self.log("heal", "This note is already saved in the EMR. Picking up at signing")
+                        raise Resume("entered")
                 raise StepError("needs_attention", "A note for this date already exists in the EMR. Review it before sending again.")
         elif a == "verify_field":
             el = await self.locate(tgt, "verify", st.get("note", ""))
@@ -292,8 +368,9 @@ async def build_ctx(job):
         h = int(job["id"].replace("-", "")[:8], 16)
         d = (date.today() - timedelta(days=1 + h % 1500)).isoformat()
         stt = f"{8 + (h >> 4) % 9:02d}:{(h >> 8) % 12 * 5:02d}"
-        client = {"first_name": "Jordan", "last_name": "Testcase", "dob": "1990-04-12"}
-        note = {"service_date": d, "start_time": stt, "end_time": f"{int(stt[:2]) + 1:02d}{stt[2:]}", "type_label": "PRP Progress Note",
+        client = {"first_name": "Jordan", "last_name": "Testcase", "dob": "1990-04-12",
+                  "emr_id": "MRN-000000" if job.get("scenario") == "wrong_client" else mrn("t-jordan")}
+        note = {"service_date": d, "service_date_us": us(d), "start_time": stt, "end_time": f"{int(stt[:2]) + 1:02d}{stt[2:]}", "type_label": "PRP Progress Note",
                 "text": f"Skill test entry {job['id'][:8]}. Fictional content for testing only. Writer met with client to practice coping skills."}
         u = await db.users.find_one({"user_id": job["user_id"]})
         return {"emr": login, "client": client, "note": note}, u
@@ -304,8 +381,8 @@ async def build_ctx(job):
     v = next((x for x in n["versions"] if x["v"] == n.get("approved_version")), None)
     text = v["text"] if v else n["text"]
     ctx = {"emr": {"login_url": login_url, "username": a.get("emr_username", ""), "password": decrypt(a["emr_password_enc"]) if a.get("emr_password_enc") else ""},
-           "client": {"first_name": c["first_name"], "last_name": c["last_name"], "dob": c["dob"]},
-           "note": {"service_date": n["service_date"], "start_time": n["start"], "end_time": n["end"], "text": text,
+           "client": {"first_name": c["first_name"], "last_name": c["last_name"], "dob": c["dob"], "emr_id": c.get("emr_id", "")},
+           "note": {"service_date": n["service_date"], "service_date_us": us(n["service_date"]), "start_time": n["start"], "end_time": n["end"], "text": text,
                     "type_label": "Monthly Summary" if n["kind"] == "summary" else "PRP Progress Note"}}
     return ctx, u
 
@@ -321,6 +398,12 @@ async def run_job(job_id):
         await job_log(job_id, level, msg, step)
 
     try:
+        if job.get("test"):
+            sc = job.get("scenario")
+            await db.demo_emr_tenants.update_one(
+                {"username": f"skilltest-{job['user_id'][-8:].lower()}"},
+                {"$set": {"pw": hashlib.sha256(b"Skilltest#1").hexdigest(), "test": True,
+                          "chaos": {"popup": sc == "popup", "relabel": sc == "changed_button"}}, "$setOnInsert": {"mfa": False}}, upsert=True)
         ctx, u = await build_ctx(job)
         sig = BLANK_PNG
         if u and u.get("signature_path"):
@@ -331,7 +414,8 @@ async def run_job(job_id):
         s["busy"] = True
         runner = Runner(job, s["page"], ctx, sig, log)
         steps = job["steps"]
-        for i, st in enumerate(steps):
+
+        async def gate():
             while True:
                 j = await db.jobs.find_one({"id": job_id}, {"paused": 1, "cancel": 1})
                 if j.get("cancel"):
@@ -340,16 +424,46 @@ async def run_job(job_id):
                     break
                 await db.jobs.update_one({"id": job_id}, {"$set": {"status": "paused"}})
                 await asyncio.sleep(1)
-            await db.jobs.update_one({"id": job_id}, {"$set": {"status": "running", "current_step": i}})
+            await db.jobs.update_one({"id": job_id}, {"$set": {"status": "running"}})
+
+        async def mark(mk):
+            runner.entered = True
+            await db.jobs.update_one({"id": job_id}, {"$set": {"result": mk}})
+            await set_note_entry(job.get("note_id"), mk)
+            if mk == "signed" and job.get("note_id"):
+                await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"],
+                                                 "version": job.get("note_version"), "event": "signed_in_emr", "job_id": job_id,
+                                                 "detail": "Signed in EMR with saved signature", "at": now()})
+
+        if job.get("mode") == "agent":
+            await log("info", "No taught skill for this EMR. The AI agent is working from the screen")
+            await asyncio.wait_for(goal_loop(runner, mark, gate), timeout=900)
+        chaos = job.get("scenario") == "expired_login"
+        chaos_at = next((k for k, x in enumerate(steps) if x.get("mark") == "entered"), len(steps) // 2 + 1) - 1
+        i = restarts = 0
+        while i < len(steps):
+            st = steps[i]
+            await gate()
+            await db.jobs.update_one({"id": job_id}, {"$set": {"current_step": i}})
             await log("step", st.get("note") or st["action"], i)
-            await asyncio.wait_for(runner.do(st), timeout=60)
+            if chaos and i == chaos_at:
+                chaos = False
+                await s["ctx"].clear_cookies()
+            try:
+                await asyncio.wait_for(runner.step(st), timeout=120)
+            except Restart:
+                restarts += 1
+                if restarts > 2:
+                    raise StepError("needs_attention", "The EMR keeps signing out. Check your saved EMR login.")
+                i = 0
+                continue
+            except Resume as r:
+                await mark(r.mark)
+                i = next(k for k, x in enumerate(steps) if x.get("mark") == r.mark) + 1
+                continue
             if st.get("mark"):
-                await db.jobs.update_one({"id": job_id}, {"$set": {"result": st["mark"]}})
-                await set_note_entry(job.get("note_id"), st["mark"])
-                if st["mark"] == "signed" and job.get("note_id"):
-                    await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"],
-                                                     "version": job.get("note_version"), "event": "signed_in_emr", "job_id": job_id,
-                                                     "detail": "Signed in EMR with saved signature", "at": now()})
+                await mark(st["mark"])
+            i += 1
         final = "verified"
         await log("ok", "Verified in the EMR")
     except Stop:
@@ -375,7 +489,13 @@ async def run_job(job_id):
         if final == "verified":
             await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"], "version": job.get("note_version"),
                                              "event": "verified", "job_id": job_id, "detail": "Confirmed in EMR", "at": now()})
-    if job.get("test"):
+    if job.get("scenario"):
+        passed = final == "verified"
+        if job["scenario"] == "wrong_client":
+            leaked = await db.demo_emr_notes.count_documents({"text": {"$regex": f"^Skill test entry {job_id[:8]}"}})
+            passed = final == "needs_attention" and not leaked
+        await db.jobs.update_one({"id": job_id}, {"$set": {"stress_passed": passed}})
+    elif job.get("test") and job.get("skill_id"):
         passed = final == "verified"
         await db.skills.update_one({"id": job["skill_id"]}, {"$set": {"last_test_passed": passed},
                                                               "$push": {"test_runs": {"job_id": job_id, "passed": passed, "at": now(), "version": job.get("skill_version")}}})
@@ -424,11 +544,9 @@ async def enqueue_note(n, a, m):
     if not a.get("emr_connected"):
         return "not_connected"
     sk, steps, ver = await resolve_skill(m["user_id"], emr_key_of(a))
-    if not sk:
-        return "no_skill"
     await db.jobs.insert_one({"id": new_id(), "user_id": m["user_id"], "agency_id": a["id"], "note_id": n["id"], "note_version": n.get("approved_version"),
-                              "client_id": n["client_id"], "kind": n["kind"], "skill_id": sk["id"], "skill_version": ver, "steps": steps,
-                              "status": "queued", "steps_log": [], "created_at": now()})
+                              "client_id": n["client_id"], "kind": n["kind"], "skill_id": sk and sk["id"], "skill_version": ver, "steps": steps or [],
+                              "mode": "skill" if sk else "agent", "status": "queued", "steps_log": [], "created_at": now()})
     return "queued"
 
 
@@ -459,7 +577,7 @@ async def get_job(jid: str, m: dict = Depends(pro)):
     j = await db.jobs.find_one({"id": jid, "user_id": m["user_id"]}, {"_id": 0})
     if not j:
         raise HTTPException(404, "Not found")
-    j["total_steps"] = len(j.pop("steps", []))
+    j["total_steps"] = len(j.pop("steps", None) or [])
     return j
 
 
@@ -536,10 +654,38 @@ class TestIn(BaseModel):
     runs: int = 1
 
 
+class RollbackIn(BaseModel):
+    version: int
+
+
+def pub_history(s):
+    snap = s.get("published_snapshot")
+    return s.get("published_history") or ([{**snap, "at": s.get("published_at")}] if snap else [])
+
+
 def skill_public(s):
     s = clean(s)
     s["versions"] = [{"version": v["version"], "at": v["at"]} for v in s.get("versions", [])]
+    s["live_version"] = (s.get("published_snapshot") or {}).get("version")
+    s["published_history"] = [{"version": h["version"], "at": h.get("at"), "restored_from": h.get("restored_from"),
+                               "steps": len(h.get("steps") or [])} for h in pub_history(s)]
     return s
+
+
+async def stress_state(sk):
+    out = []
+    for key, (label, about) in SCENARIOS.items():
+        j = await db.jobs.find_one({"skill_id": sk["id"], "skill_version": sk["version"], "scenario": key, "status": {"$ne": "cancelled"}},
+                                   sort=[("created_at", -1)])
+        if not j:
+            st = "not_run"
+        elif j["status"] in ("queued", "running", "paused", "needs_input"):
+            st = "queued" if j["status"] == "queued" else "running"
+        else:
+            st = "passed" if j.get("stress_passed") else "failed"
+        out.append({"scenario": key, "label": label, "about": about, "status": st, "job_id": j and j["id"],
+                    "detail": (j or {}).get("error") if st in ("passed", "failed") else None})
+    return out
 
 
 async def own_skill(sid, m):
@@ -680,6 +826,56 @@ async def test_skill(sid: str, body: TestIn, m: dict = Depends(pro)):
     return {"job_ids": ids}
 
 
+@router.get("/skills/{sid}/stress")
+async def get_stress(sid: str, m: dict = Depends(pro)):
+    return await stress_state(await own_skill(sid, m))
+
+
+@router.post("/skills/{sid}/stress")
+async def run_stress(sid: str, m: dict = Depends(pro)):
+    sk = await own_skill(sid, m)
+    if sk["kind"] != "entry" or sk["emr_key"] != DEMO_EMR_KEY:
+        raise HTTPException(422, "Stress tests run against the Nota Demo EMR for note entry skills")
+    if not sk["steps"]:
+        raise HTTPException(422, "Teach the steps first")
+    if await db.jobs.find_one({"skill_id": sid, "scenario": {"$ne": None}, "status": {"$in": ["queued", "running", "paused", "needs_input"]}}):
+        raise HTTPException(409, "Stress tests are already running")
+    for key in SCENARIOS:
+        await db.jobs.insert_one({"id": new_id(), "user_id": m["user_id"], "agency_id": None, "note_id": None, "client_id": None, "kind": "test",
+                                  "test": True, "scenario": key, "skill_id": sid, "skill_version": sk["version"], "steps": sk["steps"],
+                                  "status": "queued", "steps_log": [], "created_at": now()})
+    await audit(m["user_id"], "skill.stress", sid, {"version": sk["version"]})
+    return await stress_state(sk)
+
+
+@router.post("/skills/agent-test")
+async def agent_test(m: dict = Depends(require_role("admin"))):
+    jid = new_id()
+    await db.jobs.insert_one({"id": jid, "user_id": m["user_id"], "agency_id": None, "note_id": None, "client_id": None, "kind": "test",
+                              "test": True, "mode": "agent", "skill_id": None, "steps": [], "status": "queued", "steps_log": [], "created_at": now()})
+    await audit(m["user_id"], "agent.test", jid)
+    return {"job_id": jid}
+
+
+@router.post("/skills/{sid}/rollback")
+async def rollback_skill(sid: str, body: RollbackIn, m: dict = Depends(require_role("admin"))):
+    sk = await own_skill(sid, m)
+    hist = pub_history(sk)
+    old = next((h for h in hist if h["version"] == body.version), None)
+    if not old:
+        raise HTTPException(404, "That version was never published")
+    if body.version == sk["published_snapshot"]["version"]:
+        raise HTTPException(409, "That version is already live")
+    v = sk["version"] + 1
+    snap = {"version": v, "steps": old["steps"], "instructions": old["instructions"], "restored_from": old.get("restored_from") or old["version"], "at": now()}
+    draft = {"version": sk["version"], "steps": sk["steps"], "instructions": sk["instructions"], "description": sk["description"], "at": now()}
+    await db.skills.update_one({"id": sid}, {"$set": {"steps": old["steps"], "instructions": old["instructions"], "version": v, "status": "published",
+                                                      "last_test_passed": True, "published_snapshot": snap, "published_at": now(),
+                                                      "published_history": (hist + [snap])[-30:]}, "$push": {"versions": draft}})
+    await audit(m["user_id"], "skill.rollback", sid, {"to": body.version, "new_version": v})
+    return skill_public(await db.skills.find_one({"id": sid}))
+
+
 @router.post("/skills/{sid}/activate")
 async def activate_skill(sid: str, m: dict = Depends(pro)):
     sk = await own_skill(sid, m)
@@ -707,7 +903,11 @@ async def publish_skill(sid: str, m: dict = Depends(require_role("admin"))):
     runs = sk.get("test_runs") or []
     if not sk.get("last_test_passed") or not runs or not runs[-1].get("passed") or runs[-1].get("version") != sk["version"]:
         raise HTTPException(409, "Pass a test of this version before publishing")
-    snap = {"version": sk["version"], "steps": sk["steps"], "instructions": sk["instructions"]}
-    await db.skills.update_one({"id": sid}, {"$set": {"status": "published", "published_snapshot": snap, "published_at": now()}})
+    if sk["kind"] == "entry" and any(x["status"] != "passed" for x in await stress_state(sk)):
+        raise HTTPException(409, "Pass all four stress tests on this version before publishing")
+    snap = {"version": sk["version"], "steps": sk["steps"], "instructions": sk["instructions"], "at": now()}
+    hist = [h for h in pub_history(sk) if h["version"] != snap["version"]] + [snap]
+    await db.skills.update_one({"id": sid}, {"$set": {"status": "published", "published_snapshot": snap, "published_at": now(),
+                                                      "published_history": hist[-30:]}})
     await audit(m["user_id"], "skill.publish", sid, {"version": sk["version"]})
     return {"ok": True}

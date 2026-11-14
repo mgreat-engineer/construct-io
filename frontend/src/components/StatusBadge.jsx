@@ -18,6 +18,9 @@ const MAP = {
   cancelled: ["Cancelled", "bg-slate-500/10 text-slate-500 border-slate-200 dark:border-slate-700"],
   not_started: ["Not started", "bg-slate-500/10 text-slate-500 border-slate-200 dark:border-slate-700"],
   published: ["Published", "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"],
+  live: ["Live", "bg-emerald-600/15 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700"],
+  passed: ["Passed", "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"],
+  not_run: ["Not run", "bg-slate-500/10 text-slate-500 border-slate-200 dark:border-slate-700"],
   tested: ["Tested", "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800"],
   active: ["Active", "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800"],
 };

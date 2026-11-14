@@ -113,16 +113,17 @@ export default function ClientProfile() {
           <Card>
             {edit ? (
               <div className="grid sm:grid-cols-2 gap-3">
-                {[["first_name", "First name"], ["last_name", "Last name"], ["dob", "Date of birth", "date"], ["program", "Program"], ["address", "Default service address"]].map(([k, l, t]) => (
+                {[["first_name", "First name"], ["last_name", "Last name"], ["dob", "Date of birth", "date"], ["emr_id", "EMR ID number"], ["program", "Program"], ["address", "Default service address"]].map(([k, l, t]) => (
                   <Field key={k} label={l}><Input type={t || "text"} value={edit[k] || ""} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} data-testid={`client-edit-${k}`} /></Field>
                 ))}
                 <div className="sm:col-span-2 flex gap-2"><Button onClick={saveProfile} data-testid="client-edit-save-btn">Save</Button><Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button></div>
               </div>
             ) : (
-              <div className="grid sm:grid-cols-3 gap-4 text-sm">
+              <div className="grid sm:grid-cols-4 gap-4 text-sm">
                 <div><p className="text-muted-foreground">Date of birth</p><p>{fmtDate(c.dob)}</p></div>
+                <div><p className="text-muted-foreground">EMR ID number</p><p data-testid="client-emr-id">{c.emr_id || "Not added"}</p></div>
                 <div><p className="text-muted-foreground">Address</p><p>{c.address || "—"}</p></div>
-                <div className="flex sm:justify-end items-start"><Button variant="outline" size="sm" onClick={() => setEdit({ first_name: c.first_name, last_name: c.last_name, dob: c.dob, agency_id: c.agency_id, program: c.program, address: c.address })} data-testid="client-edit-btn">Edit</Button></div>
+                <div className="flex sm:justify-end items-start"><Button variant="outline" size="sm" onClick={() => setEdit({ first_name: c.first_name, last_name: c.last_name, dob: c.dob, agency_id: c.agency_id, program: c.program, address: c.address, emr_id: c.emr_id || "" })} data-testid="client-edit-btn">Edit</Button></div>
               </div>
             )}
           </Card>

@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CloudBrowser } from "@/components/CloudBrowser";
+import { StressPanel, PublishedHistory } from "@/components/SkillExtras";
 import { StatusBadge } from "@/components/StatusBadge";
 import { AgentPanel } from "@/pages/BrowserPage";
 import { Card, Empty, Field, PageHead } from "@/pages/_parts";
@@ -60,7 +61,10 @@ const SkillEditor = ({ skill, reload }) => {
   const [rec, setRec] = useState(false);
   const [testJob, setTestJob] = useState(null);
   const [sample, setSample] = useState("");
+  const [stressOk, setStressOk] = useState(false);
   useEffect(() => setS(skill), [skill]);
+  const isAdminSkill = me.role === "admin" && skill.owner === "admin";
+  const canStress = skill.kind === "entry" && skill.emr_key === "nota-demo";
   const ro = !!skill.readonly;
   const isEntry = s.kind === "entry";
   const wrap = (k, fn) => async () => { setBusy(k); try { await fn(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(""); } };
@@ -84,12 +88,12 @@ const SkillEditor = ({ skill, reload }) => {
   return (
     <div className="space-y-6" data-testid="skill-editor">
       <div className="flex flex-wrap items-center gap-3 justify-between">
-        <div className="flex items-center gap-2"><StatusBadge status={skill.status} testId="skill-status" /><span className="text-xs text-muted-foreground">v{skill.version} · {skill.emr_key === "nota-demo" ? "Nota Demo EMR" : skill.emr_key}</span></div>
+        <div className="flex items-center gap-2"><StatusBadge status={skill.status} testId="skill-status" /><span className="text-xs text-muted-foreground" data-testid="skill-version-label">v{skill.version} · {skill.emr_key === "nota-demo" ? "Nota Demo EMR" : skill.emr_key}{skill.live_version ? ` · live v${skill.live_version}` : ""}</span></div>
         {!ro && <div className="flex gap-2">
           {!skill.published_snapshot && !skill.seed && <Button variant="ghost" onClick={remove} disabled={!!busy} data-testid="skill-delete-btn"><Trash2 className="h-4 w-4" /></Button>}
           <Button variant="outline" onClick={save} disabled={!!busy} data-testid="skill-save-btn">{busy === "save" ? "Saving…" : "Save"}</Button>
           <Button variant="outline" onClick={test} disabled={!!busy} data-testid="skill-test-btn"><FlaskConical className="h-4 w-4 mr-1" />{busy === "test" ? "Testing…" : "Test"}</Button>
-          {me.role === "admin" && skill.owner === "admin" ? <Button onClick={publish} disabled={!!busy || !skill.last_test_passed} data-testid="skill-publish-btn"><Upload className="h-4 w-4 mr-1" />Publish</Button>
+          {isAdminSkill ? <Button onClick={publish} disabled={!!busy || !skill.last_test_passed || (isEntry && !stressOk)} title={isEntry && !stressOk ? "Pass the test and all four stress tests first" : ""} data-testid="skill-publish-btn"><Upload className="h-4 w-4 mr-1" />Publish</Button>
             : <Button onClick={activate} disabled={!!busy} data-testid="skill-activate-btn">Activate</Button>}
         </div>}
       </div>
@@ -109,22 +113,28 @@ const SkillEditor = ({ skill, reload }) => {
       {isEntry ? (
         <div className={`grid gap-6 ${!ro ? "xl:grid-cols-2" : ""}`}>
           <StepsEditor steps={s.steps || []} onChange={(steps) => setS({ ...s, steps })} readonly={ro} />
-          {!ro && <div className="space-y-4"><CloudBrowser compact />{testJob && <Card><p className="font-medium mb-3">2 · Test run</p><AgentPanel jobId={testJob} /></Card>}</div>}
+          {!ro && <div className="space-y-4"><CloudBrowser compact />{testJob && <Card><p className="font-medium mb-3">2 · Test run</p><AgentPanel jobId={testJob} /></Card>}
+            {canStress && <StressPanel skill={skill} onStatus={setStressOk} onJob={setTestJob} />}</div>}
         </div>
       ) : (
         <Textarea rows={10} value={s.instructions || ""} readOnly={ro} onChange={(e) => setS({ ...s, instructions: e.target.value })} data-testid="skill-instructions-input" />
       )}
       {sample && <Card><p className="font-medium mb-2">Sample</p><p className="text-sm whitespace-pre-wrap" data-testid="skill-sample-output">{sample}</p></Card>}
+      {isAdminSkill && <PublishedHistory skill={skill} reload={reload} />}
       {(skill.versions || []).length > 0 && <p className="text-xs text-muted-foreground">History: {skill.versions.map((v) => `v${v.version}`).join(", ")}</p>}
     </div>
   );
 };
 
-export default function SkillStudio({ filter, embedded }) {
+export default function SkillStudio({ filter, embedded, agentTest }) {
   const api = useApi();
   const { me } = useMe();
   const [skills, setSkills] = useState([]);
   const [sel, setSel] = useState(null);
+  const [agentJob, setAgentJob] = useState(null);
+  const tryAgent = async () => {
+    try { const { data } = await api.post("/skills/agent-test"); setSel(null); setAgentJob(data.job_id); } catch (e) { toast.error(errMsg(e)); }
+  };
   const [creating, setCreating] = useState(false);
   const [nf, setNf] = useState({ name: "", kind: "entry", emr_key: "" });
   const load = useCallback((clear) => api.get("/skills").then((r) => { setSkills(r.data); setSel((x) => (clear === true ? null : x && r.data.find((k) => k.id === x.id))); }), [api]);
@@ -143,15 +153,18 @@ export default function SkillStudio({ filter, embedded }) {
       <div className="grid lg:grid-cols-[280px_1fr] gap-6">
         <div className="space-y-2">
           <Button className="w-full" variant="outline" onClick={() => setCreating(true)} data-testid="skill-new-btn"><Plus className="h-4 w-4 mr-1" />New skill</Button>
+          {agentTest && <Button className="w-full" variant="ghost" onClick={tryAgent} data-testid="agent-test-btn"><Wand2 className="h-4 w-4 mr-1" />Try AI agent, no skill</Button>}
           {shown.map((k) => (
-            <button key={k.id} onClick={() => setSel(k)} data-testid={`skill-item-${k.id}`}
+            <button key={k.id} onClick={() => { setAgentJob(null); setSel(k); }} data-testid={`skill-item-${k.id}`}
               className={`w-full text-left rounded-xl border px-4 py-3 ${sel?.id === k.id ? "border-primary bg-accent/40" : "bg-card hover:border-primary/40"}`}>
               <p className="text-sm font-medium">{k.name}</p>
               <div className="flex items-center gap-2 mt-1"><span className="text-xs text-muted-foreground">{KIND[k.kind]}</span><StatusBadge status={k.readonly ? "published" : k.status} /></div>
             </button>
           ))}
         </div>
-        <div>{sel ? <SkillEditor key={sel.id} skill={sel} reload={load} /> : <Empty testId="skill-none-selected">Choose a skill.</Empty>}</div>
+        <div>{sel ? <SkillEditor key={sel.id} skill={sel} reload={load} /> : agentJob ? (
+          <div className="grid xl:grid-cols-2 gap-6" data-testid="agent-test-view"><CloudBrowser compact /><Card><p className="font-medium mb-3">AI agent on the Demo EMR, no skill</p><AgentPanel jobId={agentJob} /></Card></div>
+        ) : <Empty testId="skill-none-selected">Choose a skill.</Empty>}</div>
       </div>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent className="max-w-md"><DialogHeader><DialogTitle>New skill</DialogTitle></DialogHeader>

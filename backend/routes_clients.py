@@ -23,6 +23,7 @@ class ClientIn(BaseModel):
     agency_id: str
     program: str = "PRP"
     address: str = ""
+    emr_id: str = ""
 
 
 class MemoryIn(BaseModel):

@@ -18,7 +18,7 @@ export default function AddClient() {
   const { me } = useMe();
   const [step, setStep] = useState(0);
   const [client, setClient] = useState(null);
-  const [p, setP] = useState({ first_name: "", last_name: "", dob: "", agency_id: me.agencies[0]?.id || "", program: me.agencies[0]?.program_type || "PRP", address: "" });
+  const [p, setP] = useState({ first_name: "", last_name: "", dob: "", agency_id: me.agencies[0]?.id || "", program: me.agencies[0]?.program_type || "PRP", address: "", emr_id: "" });
   const [text, setText] = useState("");
   const [docs, setDocs] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -76,6 +76,7 @@ export default function AddClient() {
                 <SelectContent>{me.agencies.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent>
               </Select>
             </Field>
+            <Field label="EMR ID number"><Input value={p.emr_id} placeholder="Client's ID in the EMR" onChange={(e) => setP({ ...p, emr_id: e.target.value })} data-testid="client-emr-id-input" /></Field>
             <Field label="Program"><Input value={p.program} onChange={(e) => setP({ ...p, program: e.target.value })} data-testid="client-program-input" /></Field>
             <Field label="Default service address"><Input value={p.address} onChange={(e) => setP({ ...p, address: e.target.value })} data-testid="client-address-input" /></Field>
           </div>

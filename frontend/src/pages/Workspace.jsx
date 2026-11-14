@@ -62,7 +62,7 @@ export default function Workspace() {
                 <p className="font-medium">{a.name}</p>
                 <p className="text-sm text-muted-foreground">{a.program_type} · {a.emr_name || a.emr_url}</p>
                 <p className="text-xs mt-1 flex items-center gap-1.5">
-                  {a.verified ? <span className="text-emerald-600 flex items-center gap-1"><ShieldCheck className="h-3.5 w-3.5" />Skill ready</span> : <span className="text-muted-foreground">Not verified</span>}
+                  {a.verified ? <span className="text-emerald-600 flex items-center gap-1"><ShieldCheck className="h-3.5 w-3.5" />Skill ready</span> : <span className="text-muted-foreground">AI agent, no skill yet</span>}
                   {me.is_pro && <span className="text-muted-foreground">· {a.emr_connected ? "EMR login saved" : "EMR login not saved"}</span>}
                 </p>
               </div>

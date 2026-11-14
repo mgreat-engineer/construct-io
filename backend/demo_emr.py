@@ -22,6 +22,17 @@ button{background:#24466e;color:#fff;border:0;padding:7px 14px;margin-right:6px;
 .err{color:#b00020}.ok{color:#0a6b2e}.fake{font-size:11px;color:#a33;margin-left:auto}"""
 
 
+RELABEL = {"New Note": "Add Entry", "Submit": "Finalize", "Sign Note": "Authenticate"}
+NOTICE = (f'<div id="announce" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:center;justify-content:center">'
+          '<div style="background:#fff;padding:22px;max-width:380px;border:1px solid #999"><h3>System notice</h3>'
+          '<p>Scheduled maintenance tonight at 11 PM. Save your work before then.</p>'
+          f'<button type="button" onclick="fetch(\'{B}/notice-seen\',{{method:\'POST\'}});document.getElementById(\'announce\').remove()">Got it</button></div></div>')
+
+
+def lab(t: dict, s: str) -> str:
+    return RELABEL.get(s, s) if (t.get("chaos") or {}).get("relabel") else s
+
+
 def page(title: str, body: str, tenant=None) -> HTMLResponse:
     nav = (f'<a href="{B}/home">Home</a><a href="{B}/clients">Clients</a><a href="{B}/settings">Settings</a>'
            f'<a href="{B}/logout">Sign out</a><span>{E(tenant["username"])}</span>') if tenant else ""
@@ -54,10 +65,11 @@ async def emr_clients(t: dict) -> list[dict]:
         base = await db.clients.find({"user_id": t.get("user_id"), "agency_id": {"$in": ags}}, {"_id": 0}).to_list(500)
     out = []
     for c in base:
-        out.append({"id": c["id"], "first": c["first_name"], "last": c["last_name"], "dob": c["dob"], "program": c.get("program", "PRP")})
+        out.append({"id": c["id"], "first": c["first_name"], "last": c["last_name"], "dob": c["dob"], "program": c.get("program", "PRP"),
+                    "mrn": c.get("emr_id") or mrn(c["id"])})
         y, mo, d = c["dob"].split("-")
         out.append({"id": "x" + c["id"], "first": c["first_name"], "last": c["last_name"], "dob": f"{int(y) - 3}-{mo}-{'15' if d != '15' else '16'}",
-                    "program": "Outpatient"})
+                    "program": "Outpatient", "mrn": mrn("x" + c["id"])})
     return out
 
 
@@ -130,7 +142,7 @@ async def clients(request: Request, q: str = ""):
     if not t:
         return need_login()
     rows = [c for c in await emr_clients(t) if q.lower() in f"{c['first']} {c['last']}".lower()]
-    trs = "".join(f'<tr><td>{E(c["last"])}, {E(c["first"])}</td><td>{us(c["dob"])}</td><td>{mrn(c["id"])}</td><td>{E(c["program"])}</td>'
+    trs = "".join(f'<tr><td>{E(c["last"])}, {E(c["first"])}</td><td>{us(c["dob"])}</td><td>{E(c["mrn"])}</td><td>{E(c["program"])}</td>'
                   f'<td><a href="{B}/clients/{c["id"]}">Open</a></td></tr>' for c in rows)
     return page("Clients", f'<h2>Clients</h2><form method="get" action="{B}/clients"><label for="q">Search clients</label>'
                            f'<input id="q" name="q" value="{E(q)}" placeholder="Last name"> <button type="submit">Search</button></form><br>'
@@ -149,8 +161,8 @@ async def chart(request: Request, cid: str):
         return need_login() if not t else page("Not found", "<p>Client not found</p>", t)
     notes = await db.demo_emr_notes.find({"tenant": t["username"], "client_id": cid}).sort("service_date", -1).to_list(200)
     trs = "".join(f'<tr><td>{us(n["service_date"])}</td><td>{E(n.get("start", ""))}</td><td>{E(n["type"])}</td><td>{E(n["status"])}</td><td><a href="{B}/notes/{n["id"]}">View</a></td></tr>' for n in notes)
-    return page("Chart", f'<h2>{E(c["first"])} {E(c["last"])}</h2><p>DOB {us(c["dob"])} &middot; {mrn(c["id"])} &middot; {E(c["program"])}</p>'
-                         f'<h3>Progress Notes</h3><p><a href="{B}/clients/{cid}/notes/new"><button type="button">New Note</button></a></p>'
+    return page("Chart", f'<h2>{E(c["first"])} {E(c["last"])}</h2><p>DOB {us(c["dob"])} &middot; {E(c["mrn"])} &middot; {E(c["program"])}</p>'
+                         f'<h3>Progress Notes</h3><p><a href="{B}/clients/{cid}/notes/new"><button type="button">{lab(t, "New Note")}</button></a></p>'
                          f'<table><tr><th>Service Date</th><th>Start</th><th>Type</th><th>Status</th><th></th></tr>{trs or "<tr><td colspan=5>No notes yet</td></tr>"}</table>', t)
 
 
@@ -160,13 +172,22 @@ async def new_note(request: Request, cid: str):
     c = t and await find_c(t, cid)
     if not c:
         return need_login()
-    return page("New note", f'<h2>New Note &mdash; {E(c["first"])} {E(c["last"])}</h2><form method="post" action="{B}/clients/{cid}/notes">'
+    notice = NOTICE if (t.get("chaos") or {}).get("popup") else ""
+    return page("New note", f'{notice}<h2>New Note &mdash; {E(c["first"])} {E(c["last"])}</h2><form method="post" action="{B}/clients/{cid}/notes">'
                             '<label for="sd">Service Date</label><input id="sd" type="date" name="service_date" required>'
                             '<label for="st">Start Time</label><input id="st" type="time" name="start_time">'
                             '<label for="et">End Time</label><input id="et" type="time" name="end_time">'
                             '<label for="nt">Note Type</label><select id="nt" name="type"><option>PRP Progress Note</option><option>Monthly Summary</option></select>'
                             '<label for="body">Note</label><textarea id="body" name="text" required></textarea><br><br>'
-                            '<button type="submit" name="action" value="draft">Save Draft</button><button type="submit" name="action" value="submit">Submit</button></form>', t)
+                            f'<button type="submit" name="action" value="draft">Save Draft</button><button type="submit" name="action" value="submit">{lab(t, "Submit")}</button></form>', t)
+
+
+@router.post("/notice-seen")
+async def notice_seen(request: Request):
+    t = await tenant_of(request)
+    if t:
+        await db.demo_emr_tenants.update_one({"username": t["username"]}, {"$set": {"chaos.popup": False}})
+    return {"ok": True}
 
 
 @router.post("/clients/{cid}/notes")
@@ -190,7 +211,7 @@ async def view_note(request: Request, nid: str):
     if not n:
         return need_login() if not t else page("Not found", "<p>Note not found</p>", t)
     hist = "".join(f"<li>{E(h['at'][:19].replace('T', ' '))} UTC &mdash; {E(h['event'])}</li>" for h in n["history"])
-    sign = (f'<a href="{B}/notes/{nid}/sign"><button type="button">Sign Note</button></a>' if n["status"] == "Submitted" else "")
+    sign = (f'<a href="{B}/notes/{nid}/sign"><button type="button">{lab(t, "Sign Note")}</button></a>' if n["status"] == "Submitted" else "")
     sub = (f'<form method="post" action="{B}/notes/{nid}/submit"><button type="submit">Submit</button></form>' if n["status"] == "Draft" else "")
     signed = f'<p class="ok">Signature on file &middot; signed {E(n.get("signed_at", "")[:16].replace("T", " "))} UTC</p>' if n["status"] == "Signed" else ""
     return page("Note", f'<p><a href="{B}/clients/{n["client_id"]}">&larr; Back to chart</a></p><h2>{E(n["type"])}</h2>'

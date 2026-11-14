@@ -36,7 +36,7 @@ export const AgentPanel = ({ jobId }) => {
   return (
     <div className="space-y-4" data-testid="agent-panel">
       <div className="flex items-center justify-between">
-        <div><p className="font-medium">{j.test ? "Skill test" : j.kind === "summary" ? "Monthly summary" : "Note entry"}</p><p className="text-xs text-muted-foreground">Step {(j.current_step ?? 0) + 1} of {j.total_steps}</p></div>
+        <div><p className="font-medium">{j.test ? "Skill test" : j.kind === "summary" ? "Monthly summary" : "Note entry"}</p><p className="text-xs text-muted-foreground" data-testid="agent-step-count">{j.total_steps ? `Step ${(j.current_step ?? 0) + 1} of ${j.total_steps}` : `AI agent · step ${j.current_step ?? 0}`}</p></div>
         <StatusBadge status={j.status} testId="agent-job-status" />
       </div>
       <div className="h-1.5 rounded-full bg-secondary overflow-hidden"><div className="h-full bg-primary transition-[width]" style={{ width: `${pct}%` }} /></div>
@@ -59,7 +59,7 @@ export const AgentPanel = ({ jobId }) => {
           <li key={i} className="flex gap-2 text-sm">
             {l.level === "error" ? <AlertCircle className="h-4 w-4 text-rose-600 mt-0.5 shrink-0" /> : l.level === "ok" ? <Check className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
               : i === j.steps_log.length - 1 && j.status === "running" ? <Loader2 className="h-4 w-4 text-primary animate-spin mt-0.5 shrink-0" /> : <Check className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />}
-            <span className={l.level === "info" ? "text-muted-foreground" : l.level === "error" ? "text-rose-600" : ""}>{l.msg}</span>
+            <span className={l.level === "info" ? "text-muted-foreground" : l.level === "error" ? "text-rose-600" : l.level === "heal" ? "text-amber-700 dark:text-amber-300" : ""}>{l.msg}</span>
           </li>
         ))}
       </ol>
