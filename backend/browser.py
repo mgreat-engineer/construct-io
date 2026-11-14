@@ -49,9 +49,8 @@ class BrowserManager:
         exe = os.environ.get("PLAYWRIGHT_CHROME_EXECUTABLE_PATH")
         if exe and os.path.exists(exe):
             return exe
-        home = os.path.expanduser("~/.cache/ms-playwright")
-        found = sorted(glob.glob("/pw-browsers/chromium_headless_shell-*/*/chrome-headless-shell")
-                       + glob.glob(f"{home}/chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)
+        roots = [os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "", "/pw-browsers", os.path.expanduser("~/.cache/ms-playwright")]
+        found = sorted((x for r in roots if r for x in glob.glob(f"{r}/chromium_headless_shell-*/*/chrome-headless-shell")), reverse=True)
         return found[0] if found else None
 
     async def install(self):

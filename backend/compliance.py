@@ -145,7 +145,8 @@ async def safeguards(s: dict) -> list[dict]:
         {"key": "idle", "label": "Automatic sign-out when idle", "ok": True, "detail": f"After {s['idle_minutes']} minutes"},
         {"key": "roles", "label": "Role-based access", "ok": True,
          "detail": f"{await db.users.count_documents({'role': 'admin', **IN_ENV})} administrators; workers only reach their own clients"},
-        {"key": "browser", "label": "Cloud browser limited to each worker's EMR address", "ok": True, "detail": "Other sites are blocked"},
+        {"key": "browser", "label": "Cloud browser can only open each worker's EMR site", "ok": True,
+         "detail": "Other sites can't be opened. EMR pages may load their own supporting files (fonts, scripts) from public hosts; internal addresses are blocked"},
         {"key": "retention", "label": "Retention and deletion", "ok": True,
          "detail": f"Archived clients {keep}. Last run: {last['at'][:16].replace('T', ' ') + ' UTC' if last else 'not yet'}"},
     ]

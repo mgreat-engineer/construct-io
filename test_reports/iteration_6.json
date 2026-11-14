@@ -1,0 +1,26 @@
+{
+  "summary": "Iteration 6 covered: (1) GET /api/emrs catalogue, (2) POST /api/agencies with emr_system = icanotes_classic|icanotes_plus|carecloud|airfistuus|other|nota_demo, (3) /api/browser/open guard (per-user allow-list, example.com rejected, internal/private hosts rejected, demo-EMR localhost allowed, per-user icanotes_plus agency unlocks app.icanotes.com), (4) /api/browser/frame returns rendered JPEG > 10KB with blocked=[] for admin on all four real EMR URLs, (5) demo-entry skill still passes end-to-end (login step regression), (6) Frontend: admin cloud browser toolbar browser-emr-select lists Demo EMR + 4 catalogue EMRs, selecting ICANotes Classic loads real logo+Username/Password form and browser-url shows 'https://ehr.icanotes.com/'; switching back to Demo EMR works. Pro worker agency form (agency-emr-select) lists notaBH Demo EMR, ICANotes Classic, ICANotes+, CareCloud, Airfistuus, Other EMR. Pro worker with only demo agency: browser-emr-select is hidden (sites.length > 1 gate). Backend test file: /app/backend/tests/test_iteration6.py — 14/14 pass in ~17s. Pro worker's browser left on demo EMR (test_zzz_reset_pro_to_demo).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration6.py", "/app/test_reports/pytest/iteration6.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "routes_account.check_emr_url: when emr_system is in EMRS it overwrites emr_name/emr_url from the catalogue — good (ignores client tampering). Unknown system -> 422. 'other' requires https + public IP. Solid.",
+    "browser.allowed_for: for admins it preloads the 4 EMR URLs; for workers it uses their agencies. Guard rule at line 125-131 now allows non-navigation https sub-requests to any public host once the top page is on an allowed site — this was the reason ICANotes/CareCloud now render with styling (previous iteration blocked CDN/fonts).",
+    "browser.BrowserManager.install starts a background subprocess for 'playwright install --with-deps chromium-headless-shell'. Concurrency risk: if start() is called twice in rapid succession before self.installing is set, two installs could race because the check-then-set is inside 'async with self.lock' — actually safe (self.lock serializes). After installing completes, find_exe()'s glob includes /pw-browsers and ~/.cache/ms-playwright — PLAYWRIGHT_BROWSERS_PATH is not consulted directly; if it's set to a non-standard path, find_exe() misses it. Minor risk — current preview env uses /pw-browsers which is matched.",
+    "browser.open_browser: when ERR_FAILED or 'aborted' is in the exception it returns 422 'That address isn't one of your EMR addresses' — correct mapping of guard-aborted navigations to a user-visible error.",
+    "automation.py Runner.do 'login' step (around line 227): now handles two-step 'Next/Continue' before password, visible selectors via :visible, and MFA code path with ask() — matches the brief's 'login step widened'. Confirmed by admin demo-entry skill test passing verified."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration6.py"],
+  "success_rate": {"backend": "100% (14/14 in test_iteration6.py)", "frontend": "100% of required selectors verified (browser-emr-select lists 5 options incl. 4 catalogue EMRs; selecting ICANotes Classic loads real login page with styling, browser-url shows ehr.icanotes.com; switching back to Demo EMR works; pro with only demo agency has no browser-emr-select; agency-emr-select lists all 4 catalogue EMRs + Demo + Other)"},
+  "test_credentials": "admin: nota.admin+clerk_test@example.com; pro: pro.worker+clerk_test@example.com (Clerk sign-in ticket via /app/backend/tests/ticket.py)",
+  "seed_data_creation": "TEST_ICANotesC / TEST_Bogus / TEST_Other / TEST_Demo2 / TEST_ICA+ agencies created+deleted inside tests. Pro's 'Harbor PRP' agency, client Maya Rivera, admin demo-entry seed skill untouched. After test run pro worker's cloud browser session is reset to http://localhost:8001/api/demo-emr/login.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run `cd /app/backend/tests && python -m pytest test_iteration6.py -v -n 0` (~17s). test_admin_opens_each_catalogue_emr hits real third-party EMR URLs — keep below ~10 runs/hour to avoid rate-limits; never fill/submit the login forms. The 'pro approves note for Maya -> verified in Demo EMR' regression was NOT run end-to-end this iteration (pro would need signature + saved EMR login, both may require extra setup); the login step changes are indirectly validated by TestDemoSkillRegression which runs the full 22-step DEMO_ENTRY_STEPS and ended 'verified'. Admin skill studio URL is /browser (not /cloud-browser).",
+  "rca of the issue": "N/A — no defects found this iteration."
+}

@@ -45,7 +45,10 @@
 - Client gender (encrypted), on Add client and profile edit
 - Cloud browser launch failure returns 503 with a readable message
 - OPEN (production): cloud browser cannot run on notabh.com. Production image has no Chromium (preview has /pw-browsers) and the 512Mi pod is being OOM-killed. Needs a larger deployment tier plus a way to get Chromium into production. RCA: /app/deployer-agent-docs/
-- OPEN: browser allow-list only permits the EMR's exact host, so real EMR pages lose CDN/font/script sub-requests (seen with icanotes.com)
+- EMR catalogue (core.EMRS, GET /api/emrs): ICANotes Classic, ICANotes+, CareCloud, Airfistuus selectable when adding an agency; admin can open all of them in the cloud browser; "Open EMR" picker in the browser toolbar
+- Browser guard (browser.py): top-level navigation only to the worker's EMR site (same registrable domain) or demo EMR; sub-requests allowed over https to public hosts when the top page is an EMR site; private/internal addresses blocked
+- If no Chromium is found (production), first use starts a background `playwright install --with-deps chromium-headless-shell` and returns 503 "being set up". UNVERIFIED in production; still needs a tier above 512Mi
+- No real EMR has been logged into: no credentials. Login step widened (email fields, "Log on", two-step, authenticator prompts) but untested on real sites
 
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

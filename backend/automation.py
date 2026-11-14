@@ -238,7 +238,7 @@ class Runner:
                 await (nxt.first if await nxt.count() else p.locator("[type=submit]:visible").first).click()
                 await pw.first.wait_for(timeout=8000)
             await pw.first.fill(self.ctx["emr"]["password"])
-            btn = p.get_by_role("button", name=re.compile(r"sign in|log ?in|continue", re.I))
+            btn = p.get_by_role("button", name=re.compile(r"sign in|log ?[io]n|continue", re.I))
             await (btn.first if await btn.count() else p.locator("[type=submit]:visible").first).click()
             await self.settle()
             body = await self.text()
