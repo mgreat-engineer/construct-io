@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from core import (db, now, new_id, clean, pro, require_role, decrypt, get_object, llm_json, llm_text,
-                  audit, logger, DEMO_EMR_KEY, DEMO_EMR_BASE)
+                  audit, logger, DEMO_EMR_KEY, demo_base, is_demo)  # noqa: F401
 from browser import manager
 import pods
 from demo_emr import mrn
@@ -370,7 +370,7 @@ async def build_ctx(job):
     a = await db.agencies.find_one({"id": job["agency_id"]})
     if job.get("test"):
         uname = f"skilltest-{job['user_id'][-8:].lower()}"
-        login = {"login_url": DEMO_EMR_BASE + "/login", "username": uname, "password": "Skilltest#1"}
+        login = {"login_url": demo_base() + "/login", "username": uname, "password": "Skilltest#1"}
         h = int(job["id"].replace("-", "")[:8], 16)
         d = (date.today() - timedelta(days=1 + h % 1500)).isoformat()
         stt = f"{8 + (h >> 4) % 9:02d}:{(h >> 8) % 12 * 5:02d}"
@@ -383,7 +383,7 @@ async def build_ctx(job):
     n = await db.notes.find_one({"id": job["note_id"]})
     c = await db.clients.find_one({"id": n["client_id"]})
     u = await db.users.find_one({"user_id": job["user_id"]})
-    login_url = DEMO_EMR_BASE + "/login" if a.get("emr_system") == "nota_demo" else a.get("emr_url")
+    login_url = demo_base() + "/login" if a.get("emr_system") == "nota_demo" else a.get("emr_url")
     v = next((x for x in n["versions"] if x["v"] == n.get("approved_version")), None)
     text = v["text"] if v else n["text"]
     ctx = {"emr": {"login_url": login_url, "username": a.get("emr_username", ""), "password": decrypt(a["emr_password_enc"]) if a.get("emr_password_enc") else ""},
@@ -780,9 +780,10 @@ async def update_skill(sid: str, body: SkillIn, m: dict = Depends(pro)):
 async def teach(sid: str, body: TeachIn, m: dict = Depends(pro)):
     sk = await own_skill(sid, m)
     screen = ""
-    if body.use_screen and m["user_id"] in manager.sessions:
+    live = await manager.peek(m) if body.use_screen else None
+    if live:
         try:
-            screen = "\nCurrent EMR screen controls: " + json.dumps(await manager.sessions[m["user_id"]]["page"].evaluate(ELEMS_JS))[:4000]
+            screen = "\nCurrent EMR screen controls: " + json.dumps(await live["page"].evaluate(ELEMS_JS))[:4000]
         except Exception:
             pass
     if sk["kind"] == "entry":

@@ -130,7 +130,7 @@ async def goal_loop(r, mark, gate, max_turns=45):
     from urllib.parse import urlparse
     from browser import site_of
     host = urlparse(r.ctx["emr"]["login_url"])
-    site = "nota-demo" if host.netloc == "localhost:8001" else site_of(host.hostname or "")
+    site = "nota-demo" if A.is_demo(r.ctx["emr"]["login_url"]) else site_of(host.hostname or "")
     tips = [f["text"] async for f in A.db.emr_knowledge.find({"user_id": r.job["user_id"], "site": site}).limit(30)]
     tips = ("Worker's tips for this EMR:\n" + "\n".join(f"- {t}" for t in tips) + "\n") if tips else ""
     for turn in range(1, max_turns + 1):

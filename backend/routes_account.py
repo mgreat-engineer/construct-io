@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from core import (db, now, new_id, clean, current_member, worker, pro, is_pro, encrypt, put_object, audit,
-                  DEMO_EMR_KEY, DEMO_EMR_BASE, APP_NAME, EMRS)
+                  DEMO_EMR_KEY, demo_base, APP_NAME, EMRS)
 
 router = APIRouter(prefix="/api")
 
@@ -63,7 +63,7 @@ def public_agency(a: dict) -> dict:
     a = clean(dict(a))
     a.pop("emr_password_enc", None)
     a["emr_key"] = emr_key_of(a)
-    a["emr_login_url"] = DEMO_EMR_BASE + "/login" if a.get("emr_system") == "nota_demo" else a.get("emr_url")
+    a["emr_login_url"] = demo_base() + "/login" if a.get("emr_system") == "nota_demo" else a.get("emr_url")
     return a
 
 

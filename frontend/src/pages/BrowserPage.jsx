@@ -7,18 +7,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloudBrowser } from "@/components/CloudBrowser";
 import { BrowserAssistant } from "@/components/BrowserAssistant";
 import { cn } from "@/lib/utils";
-import { stream, JOBS_EVENT } from "@/lib/browserStream";
+const JOBS_EVENT = "notabh:jobs";
+const pace = { active: false };
 import { StatusBadge } from "@/components/StatusBadge";
 import { Empty } from "@/pages/_parts";
 import { useApi, errMsg, fmtDate, fmt12 } from "@/lib/api";
 
 const ACTIVE = ["running", "needs_input", "paused"];
 
-// Refreshes when the server pushes a change; slow polling is only a safety net and stops while the tab is hidden.
+// Polls every 12s, or every 2.5s only while the agent is working; never while the tab is hidden.
 const watch = (load, ms) => {
   let last = 0;
   const run = () => { last = Date.now(); load(); };
-  const tick = () => { if (!document.hidden && Date.now() - last >= (stream.live ? ms : 3000)) run(); };
+  const tick = () => { if (!document.hidden && Date.now() - last >= (pace.active ? 2500 : ms)) run(); };
   const seen = () => { if (!document.hidden) run(); };
   run();
   const t = setInterval(tick, 1000);
@@ -31,7 +32,7 @@ const useLive = (load, ms) => useEffect(() => watch(load, ms), [load, ms]);
 export const useJobs = () => {
   const api = useApi();
   const [data, setData] = useState({ jobs: [], paused: false });
-  const load = useCallback(() => api.get("/jobs").then((r) => setData(r.data)).catch(() => {}), [api]);
+  const load = useCallback(() => api.get("/jobs").then((r) => { pace.active = r.data.jobs.some((x) => x.status === "queued" || ACTIVE.includes(x.status)); setData(r.data); }).catch(() => {}), [api]);
   useLive(load, 12000);
   return { ...data, load };
 };
@@ -42,7 +43,7 @@ export const AgentPanel = ({ jobId }) => {
   const [code, setCode] = useState("");
   useEffect(() => {
     if (!jobId) return setJ(null);
-    const load = () => api.get(`/jobs/${jobId}`).then((r) => setJ(r.data)).catch(() => {});
+    const load = () => api.get(`/jobs/${jobId}`).then((r) => { pace.active = r.data.status === "queued" || ACTIVE.includes(r.data.status); setJ(r.data); }).catch(() => {});
     return watch(load, 12000);
   }, [api, jobId]);
   const act = async (a, body) => { try { await api.post(`/jobs/${jobId}/${a}`, body); window.dispatchEvent(new Event(JOBS_EVENT)); } catch (e) { toast.error(errMsg(e)); } };

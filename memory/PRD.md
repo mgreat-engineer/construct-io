@@ -68,6 +68,14 @@
 - Timing: Server-Timing header on browser routes, log lines "browser ... took Nms" (>500ms HTTP, >250ms WS actions)
 - UNVERIFIED in production: WebSocket through the production ingress
 
+## IN PROGRESS (2026-06): cloud browser moved to Browserbase — BLOCKED on valid keys
+- browser.py rewritten: one Browserbase session per user in db.browser_sessions (session_id, encrypted connect_url, domains, last_seen); keepAlive, allowedDomains = worker's EMR sites + app host; live view iframe (debuggerFullscreenUrl); Playwright connect_over_cdp from any backend copy; idle release after 15 min (reap_loop); recording via in-page listener + expose_binding
+- Removed: local Chromium, /frame /click /type /key /scroll /ws, 421 routing, lib/browserStream.js. Demo EMR now reached at public host (core.PUBLIC / demo_base())
+- Jobs polling: 12s, 2.5s only while a job is active, never while tab hidden
+- BLOCKER: saved BROWSERBASE_API_KEY / BROWSERBASE_PROJECT_ID return 401 (values are 16 and 15 chars; real key starts bb_live_, project id is a 36-char UUID). User skipped the re-entry card. NOTHING on the Browserbase path has been run successfully; cloud browser, auto-entry, skill tests and recording are broken in preview until valid keys are saved. DO NOT PUBLISH in this state
+- Manual check script: /app/backend/tests/bb_check.py. Older pods/ws tests (test_iteration7-9) are obsolete
+- Compliance: add Browserbase BAA to checklist (not done yet)
+
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live

@@ -166,7 +166,15 @@ async def encrypt_existing() -> int:
 LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 MODEL = ("openai", "gpt-6-luna")
 DEMO_EMR_KEY = "nota-demo"
-DEMO_EMR_BASE = "http://localhost:8001/api/demo-emr"
+PUBLIC = {"base": ""}
+
+
+def demo_base() -> str:
+    return PUBLIC["base"] + "/api/demo-emr"
+
+
+def is_demo(url: str) -> bool:
+    return bool(PUBLIC["base"]) and url.startswith(demo_base())
 EMRS = {
     "icanotes_classic": ("ICANotes Classic", "https://ehr.icanotes.com/"),
     "icanotes_plus": ("ICANotes+", "https://app.icanotes.com/landing"),

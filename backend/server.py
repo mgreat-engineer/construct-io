@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
-from core import db, init_storage, logger, RETIRED_ROLES, encrypt_existing, now
+from core import db, init_storage, logger, RETIRED_ROLES, encrypt_existing, now, PUBLIC
 from clerk_auth import clerk_router
 import routes_account, routes_clients, routes_schedule, routes_notes, billing, demo_emr, browser, automation, routes_admin, compliance, pods
 
@@ -27,7 +27,16 @@ async def root():
 
 
 app.add_middleware(compliance.AccessLog)
-app.middleware("http")(pods.route)
+
+
+@app.middleware("http")
+async def learn_public_base(request, call_next):
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    if "." in host and ":" not in host and not host[0].isdigit() and request.url.path.startswith("/api/") and "https://" + host != PUBLIC["base"] \
+            and request.headers.get("authorization"):
+        PUBLIC["base"] = "https://" + host
+        await db.settings.update_one({"key": "public_base"}, {"$set": {"value": PUBLIC["base"]}}, upsert=True)
+    return await call_next(request)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".*", allow_methods=["*"], allow_headers=["*"],
                    expose_headers=["X-Page-Url", "X-Busy"])
 
@@ -59,17 +68,15 @@ async def startup():
             logger.error(f"Stripe setup failed: {e}")
     asyncio.create_task(stripe_setup())
     await db.browser_owners.create_index("user_id", unique=True)
-    if not browser.manager.find_exe():
-        browser.manager.installing = asyncio.create_task(browser.manager.install())
+    await db.browser_sessions.create_index("user_id", unique=True)
+    PUBLIC["base"] = (await db.settings.find_one({"key": "public_base"}) or {}).get("value", "")
     await pods.beat()
     app.state.beat = asyncio.create_task(pods.beat_loop())
     app.state.queue = asyncio.create_task(automation.queue_loop())
-    app.state.warm = asyncio.create_task(browser.manager.warm())
     app.state.reap = asyncio.create_task(browser.manager.reap_loop())
 
 
 @app.on_event("shutdown")
 async def shutdown():
-    for uid in list(browser.manager.sessions):
-        await browser.manager.close(uid)
+    await browser.manager.close_all()
     await pods.release_all()
