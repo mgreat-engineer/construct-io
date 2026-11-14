@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from core import (db, now, new_id, clean, pro, require_role, decrypt, get_object, llm_json, llm_text,
                   audit, logger, DEMO_EMR_KEY, DEMO_EMR_BASE)
 from browser import manager
+import pods
 from demo_emr import mrn
 
 router = APIRouter(prefix="/api")
@@ -514,19 +515,35 @@ async def run_safe(user_id, job_id):
         RUNNING.pop(user_id, None)
 
 
+LIVE = ["running", "needs_input", "paused"]
+
+
+async def reap_jobs():
+    alive = list(await pods.alive_ids())
+    stale = await db.jobs.find({"status": {"$in": LIVE}, "pod_id": {"$nin": alive}}, {"id": 1, "note_id": 1}).to_list(200)
+    for j in stale:
+        await db.jobs.update_one({"id": j["id"], "status": {"$in": LIVE}}, {"$set": {"status": "needs_attention", "error": "Interrupted. Check the EMR before trying again."}})
+        if j.get("note_id"):
+            await db.notes.update_one({"id": j["note_id"], "entry_status": "running"}, {"$set": {"entry_status": "needs_attention"}})
+
+
 async def queue_loop():
-    await db.jobs.update_many({"status": {"$in": ["running", "needs_input", "paused"]}},
-                              {"$set": {"status": "needs_attention", "error": "Interrupted. Check the EMR before trying again."}})
-    async for j in db.jobs.find({"status": "needs_attention", "note_id": {"$ne": None}}, {"note_id": 1}):
-        await db.notes.update_one({"id": j["note_id"], "entry_status": "running"}, {"$set": {"entry_status": "needs_attention"}})
+    n = 0
     while True:
         try:
+            if n % 8 == 0:
+                await reap_jobs()
+            n += 1
             if len(RUNNING) < MAX_PARALLEL:
                 for j in await db.jobs.find({"status": "queued"}).sort([("agency_id", 1), ("created_at", 1)]).to_list(100):
                     if j["user_id"] in RUNNING or len(RUNNING) >= MAX_PARALLEL:
                         continue
                     u = await db.users.find_one({"user_id": j["user_id"]}, {"queue_paused": 1})
                     if u and u.get("queue_paused"):
+                        continue
+                    if (await pods.owner(j["user_id"]))["pod_id"] != pods.POD_ID or await db.jobs.find_one({"user_id": j["user_id"], "status": {"$in": LIVE}}):
+                        continue
+                    if not await db.jobs.find_one_and_update({"id": j["id"], "status": "queued"}, {"$set": {"status": "running", "pod_id": pods.POD_ID}}):
                         continue
                     RUNNING[j["user_id"]] = asyncio.create_task(run_safe(j["user_id"], j["id"]))
         except Exception:

@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from core import db, init_storage, logger, RETIRED_ROLES, encrypt_existing, now
 from clerk_auth import clerk_router
-import routes_account, routes_clients, routes_schedule, routes_notes, billing, demo_emr, browser, automation, routes_admin, compliance
+import routes_account, routes_clients, routes_schedule, routes_notes, billing, demo_emr, browser, automation, routes_admin, compliance, pods
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 app = FastAPI(title="notaBH")
@@ -27,6 +27,7 @@ async def root():
 
 
 app.add_middleware(compliance.AccessLog)
+app.middleware("http")(pods.route)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".*", allow_methods=["*"], allow_headers=["*"],
                    expose_headers=["X-Page-Url", "X-Busy"])
 
@@ -57,6 +58,9 @@ async def startup():
         except Exception as e:
             logger.error(f"Stripe setup failed: {e}")
     asyncio.create_task(stripe_setup())
+    await db.browser_owners.create_index("user_id", unique=True)
+    await pods.beat()
+    app.state.beat = asyncio.create_task(pods.beat_loop())
     app.state.queue = asyncio.create_task(automation.queue_loop())
 
 
@@ -64,3 +68,4 @@ async def startup():
 async def shutdown():
     for uid in list(browser.manager.sessions):
         await browser.manager.close(uid)
+    await pods.release_all()

@@ -26,7 +26,8 @@ ENC = "enc:"
 ENC_FIELDS = {"clients": (["first_name", "last_name", "dob", "address", "emr_id", "gender", "memory", "goals"], None),
               "notes": (["text", "input_text", "address"], ("versions", "text")),
               "documents": (["text", "filename"], None),
-              "sessions": (["address"], None)}
+              "sessions": (["address"], None),
+              "assistant_msgs": (["text"], None)}
 
 
 def enc_val(v):

@@ -127,6 +127,12 @@ async def goal_loop(r, mark, gate, max_turns=45):
     await r.do({"action": "goto", "value": "{{emr.login_url}}"})
     note = A.norm(n["text"])
     history, fails, last, same, signed = [], 0, None, 0, False
+    from urllib.parse import urlparse
+    from browser import site_of
+    host = urlparse(r.ctx["emr"]["login_url"])
+    site = "nota-demo" if host.netloc == "localhost:8001" else site_of(host.hostname or "")
+    tips = [f["text"] async for f in A.db.emr_knowledge.find({"user_id": r.job["user_id"], "site": site}).limit(30)]
+    tips = ("Worker's tips for this EMR:\n" + "\n".join(f"- {t}" for t in tips) + "\n") if tips else ""
     for turn in range(1, max_turns + 1):
         await gate()
         await r.settle()
@@ -141,7 +147,7 @@ async def goal_loop(r, mark, gate, max_turns=45):
         els = await p.evaluate(A.ELEMS_JS)
         prompt = (f"Goal: enter the approved {n['type_label']} for client {c['first_name']} {c['last_name']}, service date {n['service_date']} "
                   f"{n.get('start_time', '')}-{n.get('end_time', '')}, save it, sign it with the saved signature, and finish when it shows as signed.\n"
-                  f"Progress: chart_open={r.client_ok}, note_text_entered={r.filled}, saved={r.entered}, signed={signed}\n"
+                  f"{tips}Progress: chart_open={r.client_ok}, note_text_entered={r.filled}, saved={r.entered}, signed={signed}\n"
                   f"Your recent actions:\n" + ("\n".join(history[-8:]) or "none") +
                   f"\nScreen title: {await p.title()}\nScreen address: {p.url.split('?')[0][-80:]}\nScreen text: {rest[:1500]}\n"
                   f"Elements: {json.dumps(els)}")

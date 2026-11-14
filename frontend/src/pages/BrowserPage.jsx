@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Pause, Play, X, RotateCcw, Check, AlertCircle, Loader2 } from "lucide-react";
+import { Pause, Play, X, RotateCcw, Check, AlertCircle, Loader2, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloudBrowser } from "@/components/CloudBrowser";
+import { BrowserAssistant } from "@/components/BrowserAssistant";
+import { cn } from "@/lib/utils";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Empty } from "@/pages/_parts";
 import { useApi, errMsg, fmtDate, fmt12 } from "@/lib/api";
@@ -96,28 +98,40 @@ export const QueuePanel = ({ jobs, paused, reload }) => {
 
 export default function BrowserPage() {
   const { jobs, paused, load } = useJobs();
+  const [full, setFull] = useState(false);
+  const [tab, setTab] = useState("assistant");
   const active = jobs.find((j) => ACTIVE.includes(j.status)) || null;
   const recent = active || jobs.find((j) => j.status !== "queued") || null;
+  useEffect(() => { if (active) setTab("agent"); }, [active?.id]); // eslint-disable-line
+  useEffect(() => {
+    if (!full) return undefined;
+    const esc = (e) => e.key === "Escape" && document.activeElement?.getAttribute("aria-label") !== "Browser keyboard" && setFull(false);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [full]);
+  const expand = (
+    <button className="h-8 px-2.5 rounded-lg border bg-card text-xs flex items-center gap-1 hover:bg-secondary" onClick={() => setFull(!full)} data-testid="browser-expand-btn" aria-pressed={full}>
+      {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}{full ? "Exit full screen" : "Full screen"}
+    </button>
+  );
   return (
-    <div className="max-w-none">
-      <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-6" data-testid="page-title">Cloud browser</h1>
-      <div className="hidden lg:grid grid-cols-[1fr_360px] gap-6 items-start">
-        <CloudBrowser />
-        <div className="space-y-6">
-          <div className="rounded-2xl border bg-card p-5"><p className="font-medium mb-4">Agent</p><AgentPanel jobId={recent?.id} /></div>
-          <div className="rounded-2xl border bg-card p-5"><p className="font-medium mb-4">Queue</p><QueuePanel jobs={jobs} paused={paused} reload={load} /></div>
+    <div className={cn(full && "fixed inset-0 z-50 bg-background p-2")} data-testid="browser-page" data-full={full ? "1" : "0"}>
+      {!full && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-6" data-testid="page-title">Cloud browser</h1>}
+      <div className={cn("flex flex-col lg:flex-row gap-4", full ? "h-full" : "lg:h-[calc(100vh-150px)] lg:min-h-[520px]")}>
+        <div className={cn("rounded-2xl border bg-card p-4 flex flex-col min-h-[420px] lg:min-h-0 order-2 lg:order-1 lg:w-1/4 lg:shrink-0", full && "hidden")} data-testid="browser-side-panel">
+          <Tabs value={tab} onValueChange={setTab} className="flex flex-col flex-1 min-h-0">
+            <TabsList className="w-full grid grid-cols-3 mb-3">
+              <TabsTrigger value="assistant" data-testid="side-tab-assistant">Assistant</TabsTrigger>
+              <TabsTrigger value="agent" data-testid="side-tab-agent">Agent</TabsTrigger>
+              <TabsTrigger value="queue" data-testid="side-tab-queue">Queue</TabsTrigger>
+            </TabsList>
+            <TabsContent value="assistant" forceMount className="flex-1 min-h-0 data-[state=inactive]:hidden mt-0"><BrowserAssistant /></TabsContent>
+            <TabsContent value="agent" className="flex-1 min-h-0 overflow-y-auto mt-0"><AgentPanel jobId={recent?.id} /></TabsContent>
+            <TabsContent value="queue" className="flex-1 min-h-0 overflow-y-auto mt-0"><QueuePanel jobs={jobs} paused={paused} reload={load} /></TabsContent>
+          </Tabs>
         </div>
+        <CloudBrowser fill actions={expand} className={cn("order-1 lg:order-2 min-h-[320px] lg:min-h-0 flex-1 min-w-0", full ? "h-full" : "h-[60vh] lg:h-auto")} />
       </div>
-      <Tabs defaultValue="browser" className="lg:hidden">
-        <TabsList className="w-full grid grid-cols-3 mb-4">
-          <TabsTrigger value="browser" data-testid="mobile-tab-browser">Browser</TabsTrigger>
-          <TabsTrigger value="agent" data-testid="mobile-tab-agent">Agent</TabsTrigger>
-          <TabsTrigger value="queue" data-testid="mobile-tab-queue">Queue</TabsTrigger>
-        </TabsList>
-        <TabsContent value="browser" forceMount className="data-[state=inactive]:hidden"><CloudBrowser /></TabsContent>
-        <TabsContent value="agent"><AgentPanel jobId={recent?.id} /></TabsContent>
-        <TabsContent value="queue"><QueuePanel jobs={jobs} paused={paused} reload={load} /></TabsContent>
-      </Tabs>
     </div>
   );
 }

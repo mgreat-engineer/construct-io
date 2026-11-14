@@ -84,7 +84,7 @@ export default function AppShell({ children }) {
             <UserButton />
           </div>
         </header>
-        <main key={loc.pathname} className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-10 pb-nav fade-up">{children}</main>
+        <main key={loc.pathname} className={cn(loc.pathname === "/browser" ? "max-w-none" : "max-w-6xl", "mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-10 pb-nav", loc.pathname !== "/browser" && "fade-up")}>{children}</main>
       </div>
 
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/90 dark:bg-[#161920]/90 backdrop-blur-md border-t pb-[env(safe-area-inset-bottom)]" data-testid="mobile-bottom-nav">

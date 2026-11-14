@@ -13,6 +13,13 @@ export function useApi() {
       if (t) c.headers.Authorization = `Bearer ${t}`;
       return c;
     });
+    inst.interceptors.response.use(undefined, async (e) => {
+      const c = e.config;
+      if (e.response?.status !== 421 || !c || (c._tries || 0) >= 8) throw e;
+      c._tries = (c._tries || 0) + 1;
+      await new Promise((r) => setTimeout(r, 150));
+      return inst(c);
+    });
     return inst;
   }, [getToken]);
 }
