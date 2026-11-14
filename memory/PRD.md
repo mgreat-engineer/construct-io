@@ -22,7 +22,15 @@
 - Skill Studio: teach (plain words → steps / format), record clicks, test against Demo EMR, publish (admin, version-checked), private worker skills, delete drafts
 - Admin console: Studio, Published, Formats, Subscriptions, Automation health, Audit log, Users/roles
 
+## Implemented (2026-06, Phase 2 start)
+- Skill rollback: every publish is kept in `published_history`; admin one-tap rollback creates a new live version that copies the old one (POST /api/skills/{id}/rollback)
+- EMR stress tests (wrong client, expired login, surprise popup, changed button) run against the Demo EMR; all four must pass on the current version before publish (GET/POST /api/skills/{id}/stress)
+- Self-healing runner (automation.py Runner.step/heal): closes popups, restarts safely after sign-out (check_duplicate prevents double entry, resumes at signing if already saved), AI picks renamed controls
+- Goal mode (agent.py): with no skill for an EMR the AI agent works from the screen (observe, decide, act). Guardrails are in code: saved login typed by the system, client matched only by find_client, note text only from the approved template and verified, no delete/discard clicks, must show signed before done. Modelled on the general AI browser agent pattern (Polar-style), not Polar's own code
+- Clients have `emr_id`; auto-entry requires name + DOB + EMR ID to match, otherwise it stops and enters nothing
+- Tests: /app/backend/tests/test_rollback.py, /app/backend/tests/stress_check.py
+
 ## Backlog
-- P1: skill rollback & regression tests, stress tests (wrong client, expired login, popup, changed button), usage meters, invoice history, notifications without client details
+- P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live
 - Note: cloud browser runs in the backend process (few concurrent browsers); production deploy needs Chromium available
