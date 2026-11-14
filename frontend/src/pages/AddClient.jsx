@@ -63,7 +63,7 @@ export default function AddClient() {
 
   return (
     <div className="max-w-2xl">
-      <PageHead title="Add client" sub={["Basic profile", "Tell Nota about the client", "Quick review"][step]} />
+      <PageHead title="Add client" sub={["Basic profile", "Tell notaBH about the client", "Quick review"][step]} />
       {step === 0 && (
         <div className="space-y-4 fade-up">
           <div className="grid sm:grid-cols-2 gap-4">
@@ -108,7 +108,7 @@ export default function AddClient() {
       )}
       {step === 2 && (
         <div className="space-y-8 fade-up">
-          <div><p className="font-medium mb-3">What Nota understood</p><MemoryEditor value={mem} onChange={setMem} /></div>
+          <div><p className="font-medium mb-3">What notaBH understood</p><MemoryEditor value={mem} onChange={setMem} /></div>
           <div><p className="font-medium mb-3">Goals</p><GoalsEditor goals={goals} onChange={setGoals} /></div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => setStep(1)}>Back</Button>

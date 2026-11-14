@@ -9,15 +9,15 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
-from core import db, init_storage, logger, RETIRED_ROLES
+from core import db, init_storage, logger, RETIRED_ROLES, encrypt_existing, now
 from clerk_auth import clerk_router
-import routes_account, routes_clients, routes_schedule, routes_notes, billing, demo_emr, browser, automation, routes_admin
+import routes_account, routes_clients, routes_schedule, routes_notes, billing, demo_emr, browser, automation, routes_admin, compliance
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-app = FastAPI(title="Nota")
+app = FastAPI(title="notaBH")
 
 for r in (routes_account.router, routes_clients.router, routes_schedule.router, routes_notes.router, billing.router,
-          demo_emr.router, browser.router, automation.router, routes_admin.router, clerk_router):
+          demo_emr.router, browser.router, automation.router, routes_admin.router, compliance.router, clerk_router):
     app.include_router(r)
 
 
@@ -26,6 +26,7 @@ async def root():
     return {"app": "nota", "ok": True}
 
 
+app.add_middleware(compliance.AccessLog)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".*", allow_methods=["*"], allow_headers=["*"],
                    expose_headers=["X-Page-Url", "X-Busy"])
 
@@ -38,6 +39,12 @@ async def startup():
     await db.notes.create_index([("user_id", 1), ("client_id", 1)])
     await db.sessions.create_index([("user_id", 1), ("date", 1)])
     await db.jobs.create_index([("status", 1), ("user_id", 1)])
+    await db.access_log.create_index([("at", -1)])
+    await db.access_log.create_index([("resource_id", 1), ("at", -1)])
+    await db.clients.update_many({"archived": True, "archived_at": None}, {"$set": {"archived_at": now()}})
+    n = await encrypt_existing()
+    if n:
+        logger.info(f"Encrypted {n} existing records")
     await automation.seed_skills()
     try:
         await run_in_threadpool(init_storage)

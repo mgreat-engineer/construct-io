@@ -53,7 +53,7 @@ export default function AppShell({ children }) {
     <div className="min-h-screen flex">
       <aside className={cn("hidden lg:flex flex-col border-r bg-card/60 sticky top-0 h-screen transition-[width] duration-200", collapsed ? "w-[72px]" : "w-60")} data-testid="desktop-sidebar">
         <div className="flex items-center justify-between px-4 h-16">
-          {!collapsed && <Link to="/" className="text-lg font-semibold tracking-tight" data-testid="brand-link">nota<span className="text-primary">.</span></Link>}
+          {!collapsed && <Link to="/" className="text-lg font-semibold tracking-tight" data-testid="brand-link">notaBH<span className="text-primary">.</span></Link>}
           <button onClick={() => setCollapsed(!collapsed)} className="p-2 rounded-lg hover:bg-secondary text-muted-foreground" data-testid="sidebar-collapse-btn">
             {collapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
           </button>
@@ -75,7 +75,7 @@ export default function AppShell({ children }) {
 
       <div className="flex-1 min-w-0">
         <header className="lg:hidden flex items-center justify-between px-4 h-14 border-b bg-card/80 backdrop-blur sticky top-0 z-30">
-          <Link to="/" className="text-lg font-semibold tracking-tight">nota<span className="text-primary">.</span></Link>
+          <Link to="/" className="text-lg font-semibold tracking-tight">notaBH<span className="text-primary">.</span></Link>
           <div className="flex items-center gap-1">
             {extra.map((i) => (
               <Link key={i.to} to={i.to} className="p-2 rounded-lg text-muted-foreground hover:bg-secondary" data-testid={`mobile-top-link-${i.label.toLowerCase().replace(/\s/g, "-")}`}><i.icon className="h-4 w-4" /></Link>

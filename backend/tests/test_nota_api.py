@@ -238,7 +238,7 @@ class TestBrowser:
 class TestSkills:
     def test_worker_skills(self, pro):
         sk = pro.get(f"{API}/skills").json()
-        assert any(s["name"] == "Nota Demo EMR · Note entry" and s.get("readonly") for s in sk)
+        assert any(s["name"] == "notaBH Demo EMR · Note entry" and s.get("readonly") for s in sk)
         assert pro.post(f"{API}/skills", json={"name": f"TEST_x_{RUN}", "emr_key": "someone-else.com"}).status_code == 403
         r = pro.post(f"{API}/skills", json={"name": f"TEST_mine_{RUN}", "kind": "format", "emr_key": "nota-demo"})
         assert r.status_code == 200 and r.json()["owner"] == pro.uid

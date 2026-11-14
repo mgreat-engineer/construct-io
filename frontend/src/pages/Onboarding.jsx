@@ -37,7 +37,7 @@ export const AgencyForm = ({ onSaved, initial }) => {
         <Select value={f.emr_system} onValueChange={(v) => setF({ ...f, emr_system: v })}>
           <SelectTrigger data-testid="agency-emr-select"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="nota_demo">Nota Demo EMR</SelectItem>
+            <SelectItem value="nota_demo">notaBH Demo EMR</SelectItem>
             <SelectItem value="other">Other EMR (enter login address)</SelectItem>
           </SelectContent>
         </Select>
@@ -128,7 +128,7 @@ export default function Onboarding() {
 
   return (
     <div className="min-h-screen max-w-3xl mx-auto px-5 py-10">
-      <p className="text-xl font-semibold tracking-tight mb-8">nota<span className="text-primary">.</span></p>
+      <p className="text-xl font-semibold tracking-tight mb-8">notaBH<span className="text-primary">.</span></p>
       <Steps steps={steps} current={current} />
       {current === 0 && (
         <div className="fade-up">
@@ -157,7 +157,7 @@ export default function Onboarding() {
         <div className="fade-up">
           <h1 className="text-2xl font-semibold tracking-tight">Log into {agency.emr_name || "your EMR"}</h1>
           <p className="text-sm text-muted-foreground mt-1 mb-6">
-            {agency.emr_system === "nota_demo" ? "Demo EMR: choose any username and password — the account is created on first sign-in." : "Save your login so Nota can sign in by itself."}
+            {agency.emr_system === "nota_demo" ? "Demo EMR: choose any username and password — the account is created on first sign-in." : "Save your login so notaBH can sign in by itself."}
           </p>
           <div className="grid lg:grid-cols-[320px_1fr] gap-6">
             <EmrLoginForm agency={agency} onSaved={reload} />

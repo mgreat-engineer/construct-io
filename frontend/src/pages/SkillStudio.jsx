@@ -88,7 +88,7 @@ const SkillEditor = ({ skill, reload }) => {
   return (
     <div className="space-y-6" data-testid="skill-editor">
       <div className="flex flex-wrap items-center gap-3 justify-between">
-        <div className="flex items-center gap-2"><StatusBadge status={skill.status} testId="skill-status" /><span className="text-xs text-muted-foreground" data-testid="skill-version-label">v{skill.version} · {skill.emr_key === "nota-demo" ? "Nota Demo EMR" : skill.emr_key}{skill.live_version ? ` · live v${skill.live_version}` : ""}</span></div>
+        <div className="flex items-center gap-2"><StatusBadge status={skill.status} testId="skill-status" /><span className="text-xs text-muted-foreground" data-testid="skill-version-label">v{skill.version} · {skill.emr_key === "nota-demo" ? "notaBH Demo EMR" : skill.emr_key}{skill.live_version ? ` · live v${skill.live_version}` : ""}</span></div>
         {!ro && <div className="flex gap-2">
           {!skill.published_snapshot && !skill.seed && <Button variant="ghost" onClick={remove} disabled={!!busy} data-testid="skill-delete-btn"><Trash2 className="h-4 w-4" /></Button>}
           <Button variant="outline" onClick={save} disabled={!!busy} data-testid="skill-save-btn">{busy === "save" ? "Saving…" : "Save"}</Button>
@@ -180,7 +180,7 @@ export default function SkillStudio({ filter, embedded, agentTest }) {
               {me.role === "admin" ? <Input value={nf.emr_key} placeholder="nota-demo or emr host" onChange={(e) => setNf({ ...nf, emr_key: e.target.value })} data-testid="new-skill-emr-input" /> : (
                 <Select value={nf.emr_key || keys[0]} onValueChange={(v) => setNf({ ...nf, emr_key: v })}>
                   <SelectTrigger data-testid="new-skill-emr-select"><SelectValue /></SelectTrigger>
-                  <SelectContent>{keys.map((k) => <SelectItem key={k} value={k}>{k === "nota-demo" ? "Nota Demo EMR" : k}</SelectItem>)}</SelectContent>
+                  <SelectContent>{keys.map((k) => <SelectItem key={k} value={k}>{k === "nota-demo" ? "notaBH Demo EMR" : k}</SelectItem>)}</SelectContent>
                 </Select>
               )}
             </Field>

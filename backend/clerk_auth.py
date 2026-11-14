@@ -128,4 +128,5 @@ def require_user(request: Request) -> dict:
     if not token:
         raise HTTPException(status_code=401, detail="Not signed in")
     claims = verify_session_token(token)
+    request.state.user_id = claims["sub"]
     return {"user_id": claims["sub"], "session_id": claims.get("sid"), "claims": claims}

@@ -1,4 +1,4 @@
-# Nota Pro — PRD
+# notaBH — PRD
 
 ## Original problem statement
 "BUILD" + attached Nota_Pro_Build_Prompt.pdf. Approved plan: AI notes and EMR auto-entry for behavioral health workers (PRP specialists, case managers, therapists). Nota knows each client, writes complete individualized notes and monthly summaries from minimal input; on Pro, a real Chromium cloud browser agent logs into the worker's EMR website (never EMR APIs), enters the note, signs it with the saved signature and verifies. Admin (mgreat@hyerus.com) builds/tests/publishes EMR skills and note/summary formats.

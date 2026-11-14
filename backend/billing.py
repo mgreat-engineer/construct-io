@@ -15,8 +15,8 @@ router = APIRouter(prefix="/api")
 LOOKUP_TO_PLAN = {v["lookup"]: k for k, v in PLANS.items()}
 
 CATALOG = [
-    {"id": "nota_starter", "name": "Nota Starter", "lookup": "nota_starter_monthly", "amount": 5098},
-    {"id": "nota_pro", "name": "Nota Pro", "lookup": "nota_pro_monthly", "amount": 9988},
+    {"id": "nota_starter", "name": "notaBH Starter", "lookup": "nota_starter_monthly", "amount": 5098},
+    {"id": "nota_pro", "name": "notaBH Pro", "lookup": "nota_pro_monthly", "amount": 9988},
 ]
 
 
@@ -42,7 +42,7 @@ async def ensure_portal():
         return s["config_id"]
     cat = await run_in_threadpool(setup_catalog)
     cfg = await run_in_threadpool(lambda: stripe.billing_portal.Configuration.create(
-        business_profile={"headline": "Manage your Nota plan"},
+        business_profile={"headline": "Manage your notaBH plan"},
         features={"subscription_update": {"enabled": True, "default_allowed_updates": ["price"], "proration_behavior": "create_prorations",
                                           "products": cat["pairs"]},
                   "subscription_cancel": {"enabled": True, "mode": "at_period_end"},

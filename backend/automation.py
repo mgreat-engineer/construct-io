@@ -45,7 +45,7 @@ DEMO_ENTRY_STEPS = [
     {"action": "verify_saved", "note": "Confirm the result in the EMR"},
 ]
 SEED_SKILLS = [
-    {"seed": "demo-entry", "name": "Nota Demo EMR · Note entry", "kind": "entry", "steps": DEMO_ENTRY_STEPS,
+    {"seed": "demo-entry", "name": "notaBH Demo EMR · Note entry", "kind": "entry", "steps": DEMO_ENTRY_STEPS,
      "description": "Log in, find the client by name and DOB, add the note for the service date, submit, sign and confirm."},
     {"seed": "demo-prp-format", "name": "PRP progress note format", "kind": "format", "program": "PRP",
      "instructions": "Write four short paragraphs without headings: 1) Service: where and how long writer met with client and the focus tied to the IRP goal. "
@@ -280,7 +280,7 @@ class Runner:
             dobs = {c["dob"], us(c["dob"])}
             eid = norm(c.get("emr_id")).lower()
             if not eid:
-                raise StepError("needs_attention", "Add this client's EMR ID number in Nota first. Nothing was entered.")
+                raise StepError("needs_attention", "Add this client's EMR ID number in notaBH first. Nothing was entered.")
             eid_rx = re.compile(rf"(?<![\w-]){re.escape(eid)}(?![\w-])")
             box = p.get_by_label(re.compile(r"search", re.I))
             if not await p.locator("tr", has_text=c["last_name"]).count() and await box.count():
@@ -812,7 +812,7 @@ async def test_skill(sid: str, body: TestIn, m: dict = Depends(pro)):
                                                  "$push": {"test_runs": {"passed": True, "at": now(), "version": sk["version"], "sample": out[:3000]}}})
         return {"sample": out}
     if sk["emr_key"] != DEMO_EMR_KEY:
-        raise HTTPException(422, "Tests run against the Nota Demo EMR. For your own EMR, activate the skill after checking it in the cloud browser.")
+        raise HTTPException(422, "Tests run against the notaBH Demo EMR. For your own EMR, activate the skill after checking it in the cloud browser.")
     if not sk["steps"]:
         raise HTTPException(422, "Teach the steps first")
     ids = []
@@ -835,7 +835,7 @@ async def get_stress(sid: str, m: dict = Depends(pro)):
 async def run_stress(sid: str, m: dict = Depends(pro)):
     sk = await own_skill(sid, m)
     if sk["kind"] != "entry" or sk["emr_key"] != DEMO_EMR_KEY:
-        raise HTTPException(422, "Stress tests run against the Nota Demo EMR for note entry skills")
+        raise HTTPException(422, "Stress tests run against the notaBH Demo EMR for note entry skills")
     if not sk["steps"]:
         raise HTTPException(422, "Teach the steps first")
     if await db.jobs.find_one({"skill_id": sid, "scenario": {"$ne": None}, "status": {"$in": ["queued", "running", "paused", "needs_input"]}}):

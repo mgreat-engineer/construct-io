@@ -74,7 +74,9 @@ async def me(m: dict = Depends(current_member)):
         a["verified"] = await verified_emr(a["emr_key"], m["user_id"])
     month = now()[:7]
     used = await db.ai_usage.count_documents({"user_id": m["user_id"], "month": month})
+    from compliance import get_settings
     return {**{k: v for k, v in m.items() if k not in ("signature_path",)}, "is_pro": is_pro(m),
+            "idle_minutes": (await get_settings())["idle_minutes"],
             "has_signature": bool(m.get("signature_path")), "agencies": agencies, "notes_used": used, "note_limit": 500}
 
 
@@ -92,6 +94,12 @@ async def finish_onboarding(m: dict = Depends(worker)):
     return {"ok": True}
 
 
+@router.post("/me/idle-signout")
+async def idle_signout(m: dict = Depends(current_member)):
+    await audit(m["user_id"], "session.idle_signout")
+    return {"ok": True}
+
+
 @router.get("/agencies")
 async def list_agencies(m: dict = Depends(worker)):
     return [public_agency(a) for a in await db.agencies.find({"user_id": m["user_id"]}).to_list(50)]
@@ -106,7 +114,7 @@ async def create_agency(body: AgencyIn, m: dict = Depends(worker)):
     check_emr_url(body)
     a = {"id": new_id(), "user_id": m["user_id"], **body.model_dump(), "emr_connected": False, "created_at": now()}
     if body.emr_system == "nota_demo":
-        a["emr_name"] = "Nota Demo EMR"
+        a["emr_name"] = "notaBH Demo EMR"
     await db.agencies.insert_one(a)
     await audit(m["user_id"], "agency.create", a["id"])
     return public_agency(a)
@@ -117,7 +125,7 @@ async def update_agency(aid: str, body: AgencyIn, m: dict = Depends(worker)):
     check_emr_url(body)
     upd = body.model_dump()
     if body.emr_system == "nota_demo":
-        upd.update(emr_name="Nota Demo EMR", emr_url=None)
+        upd.update(emr_name="notaBH Demo EMR", emr_url=None)
     r = await db.agencies.update_one({"id": aid, "user_id": m["user_id"]}, {"$set": upd})
     if not r.matched_count:
         raise HTTPException(404, "Not found")

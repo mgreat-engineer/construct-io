@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import SkillStudio from "@/pages/SkillStudio";
+import { Compliance } from "@/components/Compliance";
 import { Card, PageHead } from "@/pages/_parts";
 import { useApi, errMsg } from "@/lib/api";
 import { useMe } from "@/lib/me";
@@ -80,7 +81,7 @@ const Users = () => {
 export default function Admin() {
   const { me } = useMe();
   if (me.role !== "admin") return <Navigate to="/" replace />;
-  const tabs = [["studio", "Skill Studio"], ["published", "Published"], ["formats", "Formats"], ["subs", "Subscriptions"], ["health", "Automation"], ["audit", "Audit log"], ["users", "Users"]];
+  const tabs = [["studio", "Skill Studio"], ["published", "Published"], ["formats", "Formats"], ["subs", "Subscriptions"], ["health", "Automation"], ["audit", "Audit log"], ["users", "Users"], ["compliance", "Compliance"]];
   return (
     <div>
       <PageHead title="Admin" />
@@ -93,6 +94,7 @@ export default function Admin() {
         <TabsContent value="health"><Health /></TabsContent>
         <TabsContent value="audit"><Audit /></TabsContent>
         <TabsContent value="users"><Users /></TabsContent>
+        <TabsContent value="compliance"><Compliance /></TabsContent>
       </Tabs>
     </div>
   );

@@ -1,0 +1,8 @@
+crons:
+  - name: retention-daily
+    description: "Removes archived clients and old access records past the retention period set by the admin"
+    cron: "15 7 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/retention"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

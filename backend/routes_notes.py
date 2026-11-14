@@ -25,7 +25,7 @@ class NoteSaveIn(BaseModel):
     text: str | None = None
 
 
-NOTE_SYS = """You are Nota, writing behavioral health documentation for a {program} worker at {agency}.
+NOTE_SYS = """You are notaBH, writing behavioral health documentation for a {program} worker at {agency}.
 Write a complete, natural, professional {doc} in the worker's voice (third person about the client, e.g. "Writer met with ...").
 Rules:
 - Never write "not stated", "not provided", "N/A", "unknown", brackets, placeholders or notes to the reader.

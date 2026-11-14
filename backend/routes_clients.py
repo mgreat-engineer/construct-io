@@ -116,8 +116,29 @@ async def update_client(cid: str, body: ClientIn, m: dict = Depends(worker)):
 @router.delete("/clients/{cid}")
 async def archive_client(cid: str, m: dict = Depends(worker)):
     await own_client(cid, m)
-    await db.clients.update_one({"id": cid}, {"$set": {"archived": True}})
+    await db.clients.update_one({"id": cid}, {"$set": {"archived": True, "archived_at": now()}})
     return {"ok": True}
+
+
+@router.get("/clients/{cid}/export")
+async def export_client(cid: str, m: dict = Depends(worker)):
+    c = await own_client(cid, m)
+    await audit(m["user_id"], "client.export", cid)
+    return {"exported_at": now(), "client": c,
+            "notes": await db.notes.find({"client_id": cid}, {"_id": 0}).sort("service_date", 1).to_list(5000),
+            "sessions": await db.sessions.find({"client_id": cid}, {"_id": 0}).sort("date", 1).to_list(5000),
+            "documents": await db.documents.find({"client_id": cid, "is_deleted": False}, {"_id": 0, "text": 0, "storage_path": 0}).to_list(500)}
+
+
+@router.delete("/clients/{cid}/purge")
+async def purge(cid: str, m: dict = Depends(worker)):
+    from compliance import purge_client
+    await own_client(cid, m)
+    if await db.jobs.find_one({"client_id": cid, "status": {"$in": ["queued", "running", "paused", "needs_input"]}}):
+        raise HTTPException(409, "A note for this client is being entered in the EMR. Try again when it finishes.")
+    removed = await purge_client(cid)
+    await audit(m["user_id"], "client.purge", cid, {"reason": "worker", **removed})
+    return {"ok": True, "removed": removed}
 
 
 @router.put("/clients/{cid}/memory")

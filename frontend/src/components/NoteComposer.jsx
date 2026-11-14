@@ -227,7 +227,7 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
           <div className="space-y-4" data-testid="note-versions-list">
             {[...n.versions].reverse().map((v) => (
               <div key={v.v} className="rounded-xl border p-3">
-                <p className="text-xs text-muted-foreground mb-2">v{v.v} · {v.source === "ai" ? "Nota" : "You"} · {new Date(v.at).toLocaleString()}{n.approved_version === v.v && " · approved"}</p>
+                <p className="text-xs text-muted-foreground mb-2">v{v.v} · {v.source === "ai" ? "notaBH" : "You"} · {new Date(v.at).toLocaleString()}{n.approved_version === v.v && " · approved"}</p>
                 <p className="text-sm whitespace-pre-wrap line-clamp-6">{v.text}</p>
               </div>
             ))}

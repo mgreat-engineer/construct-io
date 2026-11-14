@@ -5,7 +5,7 @@ import { ThemeToggleStatic } from "@/pages/_parts";
 export const PLAN_CARDS = [
   { id: "starter", name: "Starter", price: "50.98", features: ["Clients and client memory", "Scheduling", "AI notes and monthly summaries", "Up to 500 AI notes / month"] },
   { id: "pro", name: "Pro", price: "99.88", featured: true, features: ["Everything in Starter", "Cloud browser", "EMR auto-entry and signing", "Build skills for your EMR", "Up to 3 agency workspaces"] },
-  { id: "proplus", name: "Pro+", price: "150.88", soon: true, features: ["Everything in Pro", "Client lookup in your EMR"] },
+  { id: "proplus", name: "Pro+", price: "150.88", soon: true, features: ["Everything in Pro", "Runmila™: find your clients if they are in the hospital, in jail, deceased or anywhere else, all across America"] },
 ];
 
 export const PlanCard = ({ p, action }) => (
@@ -24,7 +24,7 @@ export default function Landing() {
   return (
     <div className="min-h-screen">
       <header className="max-w-6xl mx-auto flex items-center justify-between px-5 h-16">
-        <span className="text-xl font-semibold tracking-tight">nota<span className="text-primary">.</span></span>
+        <span className="text-xl font-semibold tracking-tight">notaBH<span className="text-primary">.</span></span>
         <div className="flex items-center gap-2">
           <ThemeToggleStatic />
           <Link to="/sign-in" className="text-sm px-3 py-2 rounded-lg hover:bg-secondary" data-testid="landing-sign-in-btn">Sign in</Link>
@@ -35,7 +35,7 @@ export default function Landing() {
         <div className="fade-up">
           <p className="text-sm text-primary font-medium">For behavioral health workers</p>
           <h1 className="mt-4 text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight leading-[1.05]">Notes that know your clients.</h1>
-          <p className="mt-6 text-base sm:text-lg text-muted-foreground max-w-xl">Tap a word. Nota writes the complete, individualized note — and on Pro, enters and signs it in your EMR.</p>
+          <p className="mt-6 text-base sm:text-lg text-muted-foreground max-w-xl">Tap a word. notaBH writes the complete, individualized note, and on Pro, enters and submits it in your EMR.</p>
           <div className="mt-8 flex gap-3">
             <Link to="/sign-up" className="inline-flex items-center gap-2 rounded-xl bg-primary text-primary-foreground px-5 py-3 text-sm font-medium hover:opacity-95" data-testid="hero-get-started-btn">Start in minutes <ArrowRight className="h-4 w-4" /></Link>
             <a href="#pricing" className="inline-flex items-center rounded-xl border px-5 py-3 text-sm font-medium hover:bg-secondary" data-testid="hero-pricing-link">Pricing</a>
@@ -65,7 +65,7 @@ export default function Landing() {
               <Link to="/sign-up" data-testid={`landing-plan-${p.id}-btn`} className={`block text-center w-full rounded-xl py-2.5 text-sm font-medium ${p.featured ? "bg-primary text-primary-foreground" : "border hover:bg-secondary"}`}>Choose {p.name}</Link>} />
           ))}
         </div>
-        <p className="mt-6 text-xs text-muted-foreground">Phase 1 uses fictional data and a demo EMR. No HIPAA or SOC 2 claims.</p>
+        <p className="mt-6 text-xs text-muted-foreground">Security safeguards are built in. notaBH is not yet HIPAA or SOC 2 certified; this preview uses fictional data and a demo EMR.</p>
       </section>
     </div>
   );

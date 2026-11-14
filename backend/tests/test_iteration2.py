@@ -71,7 +71,7 @@ class TestAdminSkill:
         if not sid:
             pytest.skip("no skill")
         assert admin.delete(f"{API}/skills/{sid}").status_code == 409
-        seed = next(s for s in admin.get(f"{API}/skills").json() if s["name"] == "Nota Demo EMR · Note entry")
+        seed = next(s for s in admin.get(f"{API}/skills").json() if s["name"] == "notaBH Demo EMR · Note entry")
         assert admin.delete(f"{API}/skills/{seed['id']}").status_code == 409
 
     def test_delete_draft(self, admin, pro):

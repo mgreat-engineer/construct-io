@@ -5,6 +5,7 @@ import { Plus, Download, Trash2, FileUp, PenLine } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { MemoryEditor, GoalsEditor } from "@/components/ClientKnowledge";
 import { SessionDialog } from "@/components/SessionDialog";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -87,6 +88,13 @@ export default function ClientProfile() {
     const r = await api.get(`/documents/${d.id}/download`, { responseType: "blob" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(r.data); a.download = d.filename; a.click();
   };
+  const exportAll = async () => {
+    try {
+      const { data } = await api.get(`/clients/${id}/export`);
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })); a.download = `client-${id}.json`; a.click();
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+  const purge = async () => { try { await api.delete(`/clients/${id}/purge`); toast.success("Client deleted permanently"); nav("/clients"); } catch (e) { toast.error(errMsg(e)); } };
   const learnFrom = async (d) => {
     try {
       const { data } = await api.post(`/clients/${id}/intake`, { text: "", document_ids: [d.id] });
@@ -129,6 +137,20 @@ export default function ClientProfile() {
           </Card>
           {c.memory?.summary && <Card><p className="text-sm leading-relaxed">{c.memory.summary}</p></Card>}
           <div><p className="font-medium mb-3">This month</p><MonthPlan clientId={id} month={thisMonth()} onOpenNote={openNote} /></div>
+          <Card className="flex flex-wrap items-center justify-between gap-3">
+            <div><p className="text-sm font-medium">Client records</p><p className="text-xs text-muted-foreground">Download everything held for this client, or delete it for good.</p></div>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={exportAll} data-testid="client-export-btn"><Download className="h-4 w-4 mr-1" />Export</Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild><Button variant="outline" size="sm" className="text-rose-600" data-testid="client-purge-btn"><Trash2 className="h-4 w-4 mr-1" />Delete permanently</Button></AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader><AlertDialogTitle>Delete {c.first_name} {c.last_name} permanently?</AlertDialogTitle>
+                    <AlertDialogDescription>This removes the profile, memory, goals, notes, schedule and documents from notaBH. It can't be undone. Notes already in the EMR stay there.</AlertDialogDescription></AlertDialogHeader>
+                  <AlertDialogFooter><AlertDialogCancel data-testid="client-purge-cancel-btn">Cancel</AlertDialogCancel><AlertDialogAction onClick={purge} data-testid="client-purge-confirm-btn">Delete permanently</AlertDialogAction></AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          </Card>
         </TabsContent>
         <TabsContent value="memory"><MemoryEditor value={c.memory || { summary: "", items: [] }} onChange={(m) => setC({ ...c, memory: m })} /><Button className="mt-4" onClick={saveMem} data-testid="memory-save-btn">Save memory</Button></TabsContent>
         <TabsContent value="goals"><GoalsEditor goals={c.goals || []} onChange={(g) => setC({ ...c, goals: g })} /><Button className="mt-4" onClick={saveGoals} data-testid="goals-save-btn">Save goals</Button></TabsContent>

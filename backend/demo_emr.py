@@ -36,8 +36,8 @@ def lab(t: dict, s: str) -> str:
 def page(title: str, body: str, tenant=None) -> HTMLResponse:
     nav = (f'<a href="{B}/home">Home</a><a href="{B}/clients">Clients</a><a href="{B}/settings">Settings</a>'
            f'<a href="{B}/logout">Sign out</a><span>{E(tenant["username"])}</span>') if tenant else ""
-    return HTMLResponse(f'<!doctype html><html><head><title>{E(title)} - Nota Demo EMR</title><style>{CSS}</style></head><body>'
-                        f'<header><b>Nota Demo EMR</b>{nav}<span class="fake">FICTIONAL DEMO SYSTEM</span></header><main>{body}</main></body></html>')
+    return HTMLResponse(f'<!doctype html><html><head><title>{E(title)} - notaBH Demo EMR</title><style>{CSS}</style></head><body>'
+                        f'<header><b>notaBH Demo EMR</b>{nav}<span class="fake">FICTIONAL DEMO SYSTEM</span></header><main>{body}</main></body></html>')
 
 
 def us(d: str) -> str:

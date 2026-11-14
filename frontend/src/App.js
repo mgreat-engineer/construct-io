@@ -4,6 +4,7 @@ import { Show, SignIn, SignUp } from "@clerk/react";
 import { Toaster } from "@/components/ui/sonner";
 import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
 import AppShell from "@/components/layout/AppShell";
+import { IdleGuard, ClearIdle } from "@/components/IdleGuard";
 import { MeProvider, useMe } from "@/lib/me";
 import Landing from "@/pages/Landing";
 import Onboarding from "@/pages/Onboarding";
@@ -31,7 +32,7 @@ function Gate({ children, bare }) {
   if (me.error) return <div className="p-8 text-sm" data-testid="app-error">Couldn't load your account. Refresh to try again.</div>;
   const needsSetup = me.role !== "admin" && (me.plan_status !== "active" || !me.onboarded);
   if (needsSetup && !loc.pathname.startsWith("/onboarding") && !loc.pathname.startsWith("/payment")) return <Navigate to="/onboarding" replace />;
-  return bare ? children : <AppShell>{children}</AppShell>;
+  return bare ? <><IdleGuard />{children}</> : <AppShell><IdleGuard />{children}</AppShell>;
 }
 
 const Private = ({ children, bare }) => (
@@ -43,8 +44,9 @@ const Private = ({ children, bare }) => (
 
 const AuthPage = ({ children }) => (
   <div className="min-h-screen flex">
+    <ClearIdle />
     <div className="hidden lg:flex w-[44%] bg-[#5758E8] text-white p-14 flex-col justify-between">
-      <span className="text-xl font-semibold">nota.</span>
+      <span className="text-xl font-semibold">notaBH.</span>
       <div>
         <p className="text-4xl font-semibold leading-tight tracking-tight">Less paperwork.<br />More time with clients.</p>
         <p className="mt-4 text-white/75">Individual notes and monthly summaries from a few words.</p>

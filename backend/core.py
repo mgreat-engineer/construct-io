@@ -21,8 +21,147 @@ from clerk_auth import require_user
 
 logger = logging.getLogger("nota")
 mongo = AsyncIOMotorClient(os.environ["MONGO_URL"])
-db = mongo[os.environ["DB_NAME"]]
 fernet = Fernet(os.environ["EMR_ENCRYPTION_KEY"].encode())
+ENC = "enc:"
+ENC_FIELDS = {"clients": (["first_name", "last_name", "dob", "address", "emr_id", "memory", "goals"], None),
+              "notes": (["text", "input_text", "address"], ("versions", "text")),
+              "documents": (["text", "filename"], None),
+              "sessions": (["address"], None)}
+
+
+def enc_val(v):
+    return v if v is None or v == "" else ENC + fernet.encrypt(json.dumps(v).encode()).decode()
+
+
+def dec_val(v):
+    if isinstance(v, str) and v.startswith(ENC):
+        try:
+            return json.loads(fernet.decrypt(v[len(ENC):].encode()))
+        except Exception:
+            return v
+    return v
+
+
+class EncCursor:
+    def __init__(self, cur, coll):
+        self.cur, self.coll, self.pysort = cur, coll, None
+
+    def sort(self, key, direction=None):
+        if isinstance(key, str) and key in self.coll.fields:
+            self.pysort = (key, direction or 1)
+        else:
+            self.cur = self.cur.sort(key) if direction is None else self.cur.sort(key, direction)
+        return self
+
+    def limit(self, n):
+        self.cur = self.cur.limit(n)
+        return self
+
+    async def to_list(self, n=None):
+        if not self.pysort:
+            return [self.coll.dec(d) for d in await self.cur.to_list(n)]
+        rows = [self.coll.dec(d) for d in await self.cur.to_list(None)]
+        rows.sort(key=lambda d: str(d.get(self.pysort[0]) or "").lower(), reverse=self.pysort[1] == -1)
+        return rows[:n] if n else rows
+
+    async def __aiter__(self):
+        async for d in self.cur:
+            yield self.coll.dec(d)
+
+
+class EncCollection:
+    """Encrypts the listed fields on write and decrypts them on read."""
+
+    def __init__(self, raw, fields, nested):
+        self.raw, self.fields, self.nested = raw, set(fields), nested
+
+    def __getattr__(self, name):
+        return getattr(self.raw, name)
+
+    def _items(self, items, fn):
+        sub = self.nested[1]
+        return [{**x, sub: fn(x.get(sub))} if isinstance(x, dict) else x for x in items]
+
+    def enc(self, d):
+        out = dict(d)
+        for k in self.fields & out.keys():
+            out[k] = enc_val(out[k])
+        if self.nested and isinstance(out.get(self.nested[0]), list):
+            out[self.nested[0]] = self._items(out[self.nested[0]], enc_val)
+        return out
+
+    def dec(self, d):
+        if not d:
+            return d
+        for k in self.fields & d.keys():
+            d[k] = dec_val(d[k])
+        if self.nested and isinstance(d.get(self.nested[0]), list):
+            d[self.nested[0]] = self._items(d[self.nested[0]], dec_val)
+        return d
+
+    def enc_update(self, upd):
+        out = {}
+        for op, body in upd.items():
+            if op in ("$set", "$push", "$setOnInsert"):
+                nb = {}
+                for k, v in body.items():
+                    if k in self.fields:
+                        v = enc_val(v)
+                    elif self.nested and k == self.nested[0]:
+                        v = self._items(v, enc_val) if isinstance(v, list) else self._items([v], enc_val)[0]
+                    elif self.nested and re.fullmatch(rf"{self.nested[0]}\.\d+\.{self.nested[1]}", k):
+                        v = enc_val(v)
+                    nb[k] = v
+                body = nb
+            out[op] = body
+        return out
+
+    async def find_one(self, *a, **k):
+        return self.dec(await self.raw.find_one(*a, **k))
+
+    def find(self, *a, **k):
+        return EncCursor(self.raw.find(*a, **k), self)
+
+    async def insert_one(self, doc):
+        e = self.enc(doc)
+        r = await self.raw.insert_one(e)
+        doc["_id"] = e["_id"]
+        return r
+
+    async def update_one(self, q, upd, **k):
+        return await self.raw.update_one(q, self.enc_update(upd), **k)
+
+    async def update_many(self, q, upd, **k):
+        return await self.raw.update_many(q, self.enc_update(upd), **k)
+
+
+class DB:
+    def __init__(self, raw):
+        self.raw = raw
+        self.enc = {n: EncCollection(raw[n], f, nested) for n, (f, nested) in ENC_FIELDS.items()}
+
+    def __getattr__(self, name):
+        return self.enc.get(name) or getattr(self.raw, name)
+
+
+db = DB(mongo[os.environ["DB_NAME"]])
+
+
+async def encrypt_existing() -> int:
+    done = 0
+    plain = lambda v: v not in (None, "") and not (isinstance(v, str) and v.startswith(ENC))  # noqa: E731
+    for name, (fields, nested) in ENC_FIELDS.items():
+        col = db.raw[name]
+        async for d in col.find({}):
+            upd = {k: enc_val(d[k]) for k in fields if plain(d.get(k))}
+            if nested and any(isinstance(x, dict) and plain(x.get(nested[1])) for x in d.get(nested[0]) or []):
+                upd[nested[0]] = [{**x, nested[1]: enc_val(x.get(nested[1])) if plain(x.get(nested[1])) else x.get(nested[1])} for x in d[nested[0]]]
+            if upd:
+                await col.update_one({"_id": d["_id"]}, {"$set": upd})
+                done += 1
+    return done
+
+
 LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 MODEL = ("openai", "gpt-6-luna")
 DEMO_EMR_KEY = "nota-demo"
