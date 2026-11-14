@@ -14,7 +14,7 @@ const addMin = (t, m) => {
   return tot >= 1440 ? "" : `${String(Math.floor(tot / 60)).padStart(2, "0")}:${String(tot % 60).padStart(2, "0")}`;
 };
 
-export const SessionDialog = ({ open, onOpenChange, clientId, session, defaultKind = "session", onSaved }) => {
+export const SessionDialog = ({ open, onOpenChange, clientId, session, defaultDate, defaultKind = "session", onSaved }) => {
   const api = useApi();
   const [clients, setClients] = useState([]);
   const [f, setF] = useState({});
@@ -22,7 +22,7 @@ export const SessionDialog = ({ open, onOpenChange, clientId, session, defaultKi
   useEffect(() => {
     if (!open) return;
     setF(session ? { client_id: session.client_id, date: session.date, start: session.start, duration: session.duration, kind: session.kind }
-      : { client_id: clientId || "", date: localISO(), start: "10:00", duration: defaultKind === "summary_prep" ? 30 : 60, kind: defaultKind });
+      : { client_id: clientId || "", date: defaultDate || localISO(), start: "10:00", duration: defaultKind === "summary_prep" ? 30 : 60, kind: defaultKind });
     if (!clientId) api.get("/clients").then((r) => setClients(r.data));
   }, [open]); // eslint-disable-line
   const end = addMin(f.start, f.duration);

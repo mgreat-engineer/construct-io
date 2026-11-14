@@ -12,7 +12,8 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { NoteComposer } from "@/components/NoteComposer";
 import { NoteRow } from "@/pages/Notes";
 import { Card, Empty, Field } from "@/pages/_parts";
-import { useApi, errMsg, fmt12, fmtDate, thisMonth } from "@/lib/api";
+import { useApi, errMsg, fmt12, fmtDate, thisMonth, GENDERS } from "@/lib/api";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export const MonthPlan = ({ clientId, month, onOpenNote, refreshKey }) => {
   const api = useApi();
@@ -124,14 +125,21 @@ export default function ClientProfile() {
                 {[["first_name", "First name"], ["last_name", "Last name"], ["dob", "Date of birth", "date"], ["emr_id", "EMR ID number"], ["program", "Program"], ["address", "Default service address"]].map(([k, l, t]) => (
                   <Field key={k} label={l}><Input type={t || "text"} value={edit[k] || ""} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} data-testid={`client-edit-${k}`} /></Field>
                 ))}
+                <Field label="Gender">
+                  <Select value={edit.gender || ""} onValueChange={(v) => setEdit({ ...edit, gender: v })}>
+                    <SelectTrigger data-testid="client-edit-gender"><SelectValue placeholder="Select gender" /></SelectTrigger>
+                    <SelectContent>{GENDERS.map((g) => <SelectItem key={g} value={g}>{g}</SelectItem>)}</SelectContent>
+                  </Select>
+                </Field>
                 <div className="sm:col-span-2 flex gap-2"><Button onClick={saveProfile} data-testid="client-edit-save-btn">Save</Button><Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button></div>
               </div>
             ) : (
-              <div className="grid sm:grid-cols-4 gap-4 text-sm">
+              <div className="grid sm:grid-cols-5 gap-4 text-sm">
                 <div><p className="text-muted-foreground">Date of birth</p><p>{fmtDate(c.dob)}</p></div>
+                <div><p className="text-muted-foreground">Gender</p><p data-testid="client-gender">{c.gender || "Not added"}</p></div>
                 <div><p className="text-muted-foreground">EMR ID number</p><p data-testid="client-emr-id">{c.emr_id || "Not added"}</p></div>
                 <div><p className="text-muted-foreground">Address</p><p>{c.address || "—"}</p></div>
-                <div className="flex sm:justify-end items-start"><Button variant="outline" size="sm" onClick={() => setEdit({ first_name: c.first_name, last_name: c.last_name, dob: c.dob, agency_id: c.agency_id, program: c.program, address: c.address, emr_id: c.emr_id || "" })} data-testid="client-edit-btn">Edit</Button></div>
+                <div className="flex sm:justify-end items-start"><Button variant="outline" size="sm" onClick={() => setEdit({ first_name: c.first_name, last_name: c.last_name, dob: c.dob, agency_id: c.agency_id, program: c.program, address: c.address, emr_id: c.emr_id || "", gender: c.gender || "" })} data-testid="client-edit-btn">Edit</Button></div>
               </div>
             )}
           </Card>

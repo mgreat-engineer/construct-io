@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MemoryEditor, GoalsEditor } from "@/components/ClientKnowledge";
 import { MicButton } from "@/components/NoteComposer";
 import { Field, PageHead } from "@/pages/_parts";
-import { useApi, errMsg } from "@/lib/api";
+import { useApi, errMsg, GENDERS } from "@/lib/api";
 import { useMe } from "@/lib/me";
 
 export default function AddClient() {
@@ -18,7 +18,7 @@ export default function AddClient() {
   const { me } = useMe();
   const [step, setStep] = useState(0);
   const [client, setClient] = useState(null);
-  const [p, setP] = useState({ first_name: "", last_name: "", dob: "", agency_id: me.agencies[0]?.id || "", program: me.agencies[0]?.program_type || "PRP", address: "", emr_id: "" });
+  const [p, setP] = useState({ first_name: "", last_name: "", dob: "", agency_id: me.agencies[0]?.id || "", program: me.agencies[0]?.program_type || "PRP", address: "", emr_id: "", gender: "" });
   const [text, setText] = useState("");
   const [docs, setDocs] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -70,6 +70,12 @@ export default function AddClient() {
             <Field label="First name"><Input value={p.first_name} onChange={(e) => setP({ ...p, first_name: e.target.value })} data-testid="client-first-name-input" /></Field>
             <Field label="Last name"><Input value={p.last_name} onChange={(e) => setP({ ...p, last_name: e.target.value })} data-testid="client-last-name-input" /></Field>
             <Field label="Date of birth"><Input type="date" value={p.dob} onChange={(e) => setP({ ...p, dob: e.target.value })} data-testid="client-dob-input" /></Field>
+            <Field label="Gender">
+              <Select value={p.gender} onValueChange={(v) => setP({ ...p, gender: v })}>
+                <SelectTrigger data-testid="client-gender-select"><SelectValue placeholder="Select gender" /></SelectTrigger>
+                <SelectContent>{GENDERS.map((g) => <SelectItem key={g} value={g} data-testid={`client-gender-option-${g.toLowerCase().replace(/[^a-z]+/g, "-")}`}>{g}</SelectItem>)}</SelectContent>
+              </Select>
+            </Field>
             <Field label="Agency">
               <Select value={p.agency_id} onValueChange={(v) => setP({ ...p, agency_id: v })}>
                 <SelectTrigger data-testid="client-agency-select"><SelectValue placeholder="Agency" /></SelectTrigger>

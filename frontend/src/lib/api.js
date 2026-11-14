@@ -37,3 +37,5 @@ export const localISO = (dt = new Date()) => {
 };
 
 export const thisMonth = () => localISO().slice(0, 7);
+
+export const GENDERS = ["Female", "Male", "Non-binary", "Other", "Prefer not to say"];

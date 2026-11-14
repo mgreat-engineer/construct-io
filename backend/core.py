@@ -23,7 +23,7 @@ logger = logging.getLogger("nota")
 mongo = AsyncIOMotorClient(os.environ["MONGO_URL"])
 fernet = Fernet(os.environ["EMR_ENCRYPTION_KEY"].encode())
 ENC = "enc:"
-ENC_FIELDS = {"clients": (["first_name", "last_name", "dob", "address", "emr_id", "memory", "goals"], None),
+ENC_FIELDS = {"clients": (["first_name", "last_name", "dob", "address", "emr_id", "gender", "memory", "goals"], None),
               "notes": (["text", "input_text", "address"], ("versions", "text")),
               "documents": (["text", "filename"], None),
               "sessions": (["address"], None)}

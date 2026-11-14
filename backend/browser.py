@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
-from core import db, now, pro, DEMO_EMR_BASE
+from core import db, now, pro, DEMO_EMR_BASE, logger
 
 router = APIRouter(prefix="/api/browser")
 VIEW = {"width": 1280, "height": 800}
@@ -27,8 +27,12 @@ class BrowserManager:
             import glob
             import os
             exe = os.environ.get("PLAYWRIGHT_CHROME_EXECUTABLE_PATH") or next(iter(sorted(glob.glob("/pw-browsers/chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)), None)
-            self.browser = await self.pw.chromium.launch(headless=True, executable_path=exe if exe and os.path.exists(exe) else None,
-                                                         args=["--no-sandbox", "--disable-dev-shm-usage"])
+            try:
+                self.browser = await self.pw.chromium.launch(headless=True, executable_path=exe if exe and os.path.exists(exe) else None,
+                                                             args=["--no-sandbox", "--disable-dev-shm-usage"])
+            except Exception as e:
+                logger.error("Cloud browser failed to start: %s", str(e)[:600])
+                raise HTTPException(503, "The cloud browser could not start on the server. Please try again in a minute.")
 
     async def allowed_for(self, user_id: str, role: str) -> list[tuple[str, str]]:
         rules = []

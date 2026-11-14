@@ -24,6 +24,7 @@ class ClientIn(BaseModel):
     program: str = "PRP"
     address: str = ""
     emr_id: str = ""
+    gender: str = ""
 
 
 class MemoryIn(BaseModel):

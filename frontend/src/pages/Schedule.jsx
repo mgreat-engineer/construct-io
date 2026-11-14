@@ -1,70 +1,83 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Plus, Pencil, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SessionDialog } from "@/components/SessionDialog";
-import { StatusBadge } from "@/components/StatusBadge";
+import { DayGrid, WeekGrid, MonthGrid, ClientView } from "@/components/ScheduleViews";
 import { PageHead } from "@/pages/_parts";
-import { useApi, errMsg, fmt12, fmtDate, localISO } from "@/lib/api";
+import { useApi, errMsg, fmtDate, localISO } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
-const weekStart = (d) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const weekStart = (d) => addDays(d, -((d.getDay() + 6) % 7));
+const span = (from, n) => Array.from({ length: n }, (_, i) => localISO(addDays(from, i)));
+const VIEWS = [["day", "Day"], ["week", "Week"], ["month", "Month"]];
+const LAYOUTS = [["grid", "Grid"], ["client", "By client"]];
+
+const Toggle = ({ options, value, onChange, prefix }) => (
+  <div className="inline-flex rounded-xl border bg-card p-0.5">
+    {options.map(([k, l]) => (
+      <button key={k} onClick={() => onChange(k)} data-testid={`${prefix}-${k}`} aria-pressed={value === k}
+        className={cn("px-3 h-8 rounded-lg text-sm transition-colors", value === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{l}</button>
+    ))}
+  </div>
+);
 
 export default function Schedule() {
   const api = useApi();
   const nav = useNavigate();
-  const [start, setStart] = useState(weekStart(new Date()));
+  const [view, setView] = useState("week");
+  const [layout, setLayout] = useState("grid");
+  const [anchor, setAnchor] = useState(new Date());
   const [items, setItems] = useState([]);
   const [dlg, setDlg] = useState({ open: false });
-  const days = Array.from({ length: 7 }, (_, i) => localISO(new Date(start.getTime() + i * 864e5)));
-  const load = useCallback(() => api.get(`/sessions?start=${days[0]}&end=${days[6]}`).then((r) => setItems(r.data)), [api, start]); // eslint-disable-line
+
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const last = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
+  const month = localISO(first).slice(0, 7);
+  const days = view === "day" ? [localISO(anchor)] : view === "week" ? span(weekStart(anchor), 7) : span(first, last.getDate());
+  const cells = view === "month" ? span(weekStart(first), Math.ceil((((first.getDay() + 6) % 7) + last.getDate()) / 7) * 7) : days;
+  const from = days[0], to = days[days.length - 1];
+
+  const load = useCallback(() => api.get(`/sessions?start=${from}&end=${to}`).then((r) => setItems(r.data)), [api, from, to]);
   useEffect(() => { load(); }, [load]);
-  const shift = (n) => setStart(new Date(start.getTime() + n * 7 * 864e5));
-  const open = async (s) => {
-    if (s.kind === "summary_prep") {
-      const { data } = await api.post("/notes/open", { kind: "summary", client_id: s.client_id, month: s.month });
-      return nav(`/notes/${data.id}`);
-    }
-    const { data } = await api.post("/notes/open", { session_id: s.id });
-    nav(`/notes/${data.id}`);
+
+  const shift = (n) => setAnchor(view === "month" ? new Date(anchor.getFullYear(), anchor.getMonth() + n, 1) : addDays(anchor, n * (view === "week" ? 7 : 1)));
+  const on = {
+    open: async (s) => {
+      try {
+        const { data } = await api.post("/notes/open", s.kind === "summary_prep" ? { kind: "summary", client_id: s.client_id, month: s.month } : { session_id: s.id });
+        nav(`/notes/${data.id}`);
+      } catch (e) { toast.error(errMsg(e)); }
+    },
+    edit: (s) => setDlg({ open: true, session: s }),
+    remove: async (s) => { try { await api.delete(`/sessions/${s.id}`); load(); } catch (e) { toast.error(errMsg(e)); } },
+    add: (d) => setDlg({ open: true, date: d }),
+    day: (d) => { setAnchor(new Date(`${d}T12:00:00`)); setView("day"); setLayout("grid"); },
   };
-  const remove = async (s) => { try { await api.delete(`/sessions/${s.id}`); load(); } catch (e) { toast.error(errMsg(e)); } };
-  const today = localISO();
+  const shown = items.filter((s) => s.date >= from && s.date <= to);
+  const sub = view === "day" ? fmtDate(from, { weekday: "long", month: "long", day: "numeric", year: "numeric" })
+    : view === "week" ? `${fmtDate(from, { month: "short", day: "numeric" })} – ${fmtDate(to, { month: "short", day: "numeric", year: "numeric" })}`
+      : fmtDate(from, { month: "long", year: "numeric" });
+
   return (
     <div>
-      <PageHead title="Schedule" actions={<>
-        <Button variant="outline" size="icon" onClick={() => shift(-1)} data-testid="schedule-prev-week-btn"><ChevronLeft className="h-4 w-4" /></Button>
-        <Button variant="outline" onClick={() => setStart(weekStart(new Date()))} data-testid="schedule-today-btn">Today</Button>
-        <Button variant="outline" size="icon" onClick={() => shift(1)} data-testid="schedule-next-week-btn"><ChevronRight className="h-4 w-4" /></Button>
-        <Button onClick={() => setDlg({ open: true })} data-testid="schedule-add-session-btn"><Plus className="h-4 w-4 mr-1" />Session</Button>
-      </>} sub={`${fmtDate(days[0], { month: "short", day: "numeric" })} – ${fmtDate(days[6], { month: "short", day: "numeric", year: "numeric" })}`} />
-      <div className="space-y-6">
-        {days.map((d) => {
-          const list = items.filter((s) => s.date === d);
-          return (
-            <div key={d} data-testid={`schedule-day-${d}`}>
-              <p className={`text-sm mb-2 ${d === today ? "text-primary font-medium" : "text-muted-foreground"}`}>{fmtDate(d, { weekday: "long", month: "short", day: "numeric" })}</p>
-              {list.length === 0 ? <div className="h-px bg-border" /> : (
-                <div className="space-y-2">
-                  {list.map((s) => (
-                    <div key={s.id} className="flex items-center gap-3 rounded-2xl border bg-card px-4 py-3" data-testid={`schedule-session-${s.id}`}>
-                      <div className="w-24 shrink-0 text-sm"><p className="font-medium">{fmt12(s.start)}</p><p className="text-muted-foreground text-xs">{fmt12(s.end)}</p></div>
-                      <button className="flex-1 text-left min-w-0" onClick={() => open(s)} data-testid={`schedule-open-${s.id}`}>
-                        <p className="font-medium truncate">{s.client?.first_name} {s.client?.last_name}</p>
-                        <p className="text-xs text-muted-foreground">{s.kind === "summary_prep" ? "Monthly summary prep" : `${s.duration} min`}</p>
-                      </button>
-                      {s.note_status && <StatusBadge status={s.entry_status && s.entry_status !== "ready" ? s.entry_status : s.note_status} />}
-                      <Button size="icon" variant="ghost" onClick={() => setDlg({ open: true, session: s })} data-testid={`schedule-edit-${s.id}`}><Pencil className="h-4 w-4" /></Button>
-                      <Button size="icon" variant="ghost" onClick={() => remove(s)} data-testid={`schedule-delete-${s.id}`}><Trash2 className="h-4 w-4" /></Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
+      <PageHead title="Schedule" sub={<span data-testid="schedule-range-label">{sub}</span>} actions={<>
+        <Button variant="outline" size="icon" onClick={() => shift(-1)} data-testid="schedule-prev-btn"><ChevronLeft className="h-4 w-4" /></Button>
+        <Button variant="outline" onClick={() => setAnchor(new Date())} data-testid="schedule-today-btn">Today</Button>
+        <Button variant="outline" size="icon" onClick={() => shift(1)} data-testid="schedule-next-btn"><ChevronRight className="h-4 w-4" /></Button>
+        <Button onClick={() => setDlg({ open: true, date: view === "day" ? from : undefined })} data-testid="schedule-add-session-btn"><Plus className="h-4 w-4 mr-1" />Session</Button>
+      </>} />
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <Toggle options={VIEWS} value={view} onChange={setView} prefix="schedule-view" />
+        <Toggle options={LAYOUTS} value={layout} onChange={setLayout} prefix="schedule-layout" />
       </div>
-      <SessionDialog open={dlg.open} session={dlg.session} onOpenChange={(o) => setDlg({ open: o })} onSaved={load} />
+      {layout === "client" ? <ClientView items={shown} on={on} />
+        : view === "day" ? <DayGrid day={from} items={shown} on={on} />
+          : view === "week" ? <WeekGrid days={days} items={shown} on={on} />
+            : <MonthGrid days={cells} month={month} items={shown} on={on} />}
+      <SessionDialog open={dlg.open} session={dlg.session} defaultDate={dlg.date} onOpenChange={(o) => setDlg({ open: o })} onSaved={load} />
     </div>
   );
 }
