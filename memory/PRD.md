@@ -40,6 +40,13 @@
 - Not a certification: no BAAs are signed, note text and client memory go to the AI provider, the encryption key is a static env value
 - Tests: /app/backend/tests/test_compliance.py. Older tests (test_nota_api.py, test_iteration2.py) have 6 stale failures: they create clients without an EMR ID, publish without stress tests, or use an unreachable test EMR address
 
+## Implemented (2026-06, schedule views + gender)
+- Schedule: Day / Week / Month views, Grid (default) or By client layout (Schedule.jsx, ScheduleViews.jsx)
+- Client gender (encrypted), on Add client and profile edit
+- Cloud browser launch failure returns 503 with a readable message
+- OPEN (production): cloud browser cannot run on notabh.com. Production image has no Chromium (preview has /pw-browsers) and the 512Mi pod is being OOM-killed. Needs a larger deployment tier plus a way to get Chromium into production. RCA: /app/deployer-agent-docs/
+- OPEN: browser allow-list only permits the EMR's exact host, so real EMR pages lose CDN/font/script sub-requests (seen with icanotes.com)
+
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live

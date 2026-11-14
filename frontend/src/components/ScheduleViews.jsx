@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const name = (s) => `${s.client?.first_name || ""} ${s.client?.last_name || ""}`.trim();
 const statusOf = (s) => (s.entry_status && s.entry_status !== "ready" ? s.entry_status : s.note_status);
+const hrs = (list) => { const h = Math.round(list.reduce((n, s) => n + s.duration, 0) / 6) / 10; return `${h} ${h === 1 ? "hour" : "hours"}`; };
 const kindLabel = (s) => (s.kind === "summary_prep" ? "Monthly summary prep" : `${s.duration} min`);
 
 const Row = ({ s, on }) => (
@@ -97,7 +98,7 @@ export const ClientView = ({ items, on }) => {
         <div key={list[0].client_id} className="rounded-2xl border bg-card p-4" data-testid={`schedule-client-${list[0].client_id}`}>
           <div className="flex items-baseline justify-between gap-3 mb-3">
             <p className="font-medium">{name(list[0])}</p>
-            <p className="text-xs text-muted-foreground" data-testid={`schedule-client-count-${list[0].client_id}`}>{list.length} {list.length === 1 ? "time" : "times"} · {Math.round(list.reduce((n, s) => n + s.duration, 0) / 6) / 10} hours</p>
+            <p className="text-xs text-muted-foreground" data-testid={`schedule-client-count-${list[0].client_id}`}>{list.length} {list.length === 1 ? "time" : "times"} · {hrs(list)}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             {list.map((s) => (
