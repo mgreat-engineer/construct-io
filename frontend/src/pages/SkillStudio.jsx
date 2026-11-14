@@ -78,6 +78,7 @@ const SkillEditor = ({ skill, reload }) => {
   });
   const publish = wrap("pub", async () => { await api.post(`/skills/${s.id}/publish`); toast.success("Published to every worker on this EMR"); reload(); });
   const activate = wrap("pub", async () => { await api.post(`/skills/${s.id}/activate`); toast.success("Active for your notes"); reload(); });
+  const remove = wrap("del", async () => { await api.delete(`/skills/${s.id}`); toast.success("Deleted"); reload(true); });
   const last = (skill.test_runs || []).slice(-1)[0];
 
   return (
@@ -85,6 +86,7 @@ const SkillEditor = ({ skill, reload }) => {
       <div className="flex flex-wrap items-center gap-3 justify-between">
         <div className="flex items-center gap-2"><StatusBadge status={skill.status} testId="skill-status" /><span className="text-xs text-muted-foreground">v{skill.version} · {skill.emr_key === "nota-demo" ? "Nota Demo EMR" : skill.emr_key}</span></div>
         {!ro && <div className="flex gap-2">
+          {!skill.published_snapshot && !skill.seed && <Button variant="ghost" onClick={remove} disabled={!!busy} data-testid="skill-delete-btn"><Trash2 className="h-4 w-4" /></Button>}
           <Button variant="outline" onClick={save} disabled={!!busy} data-testid="skill-save-btn">{busy === "save" ? "Saving…" : "Save"}</Button>
           <Button variant="outline" onClick={test} disabled={!!busy} data-testid="skill-test-btn"><FlaskConical className="h-4 w-4 mr-1" />{busy === "test" ? "Testing…" : "Test"}</Button>
           {me.role === "admin" && skill.owner === "admin" ? <Button onClick={publish} disabled={!!busy || !skill.last_test_passed} data-testid="skill-publish-btn"><Upload className="h-4 w-4 mr-1" />Publish</Button>
@@ -125,7 +127,7 @@ export default function SkillStudio({ filter, embedded }) {
   const [sel, setSel] = useState(null);
   const [creating, setCreating] = useState(false);
   const [nf, setNf] = useState({ name: "", kind: "entry", emr_key: "" });
-  const load = useCallback(() => api.get("/skills").then((r) => { setSkills(r.data); setSel((x) => x && r.data.find((k) => k.id === x.id)); }), [api]);
+  const load = useCallback((clear) => api.get("/skills").then((r) => { setSkills(r.data); setSel((x) => (clear === true ? null : x && r.data.find((k) => k.id === x.id))); }), [api]);
   useEffect(() => { load(); }, [load]);
   const shown = skills.filter(filter || (() => true));
   const keys = [...new Set(me.agencies.map((a) => a.emr_key))];

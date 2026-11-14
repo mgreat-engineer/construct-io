@@ -3,13 +3,13 @@ import base64
 import json
 import random
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from core import (db, now, new_id, clean, pro, worker, require_role, current_member, decrypt, get_object, llm_json, llm_text,
+from core import (db, now, new_id, clean, pro, require_role, decrypt, get_object, llm_json, llm_text,
                   audit, logger, DEMO_EMR_KEY, DEMO_EMR_BASE)
 from browser import manager
 
@@ -53,6 +53,7 @@ SEED_SKILLS = [
      "instructions": "Headings on their own lines: Services Provided, Goal Progress, Barriers, Strengths, Recommendations / Plan. "
                      "Under Goal Progress, write one short paragraph per IRP goal using evidence from the month's notes. 250-380 words."},
 ]
+ACTIONS = {"goto", "login", "fill", "click", "select", "check", "upload_signature", "wait_text", "find_client", "check_duplicate", "verify_field", "verify_saved"}
 STEP_SCHEMA = ('Each step: {"action": one of goto|login|fill|click|select|check|upload_signature|wait_text|find_client|check_duplicate|verify_field|verify_saved, '
                '"target": visible label/button/link text (or CSS selector starting with #), "value": text or template, "note": short plain description, '
                '"mark": optional entered|signed, "uncertain": true for confirmations after saving}. Templates: {{emr.login_url}} {{client.first_name}} '
@@ -153,9 +154,11 @@ class Runner:
         tgt = render(st.get("target", ""), self.ctx)
         val = render(st.get("value", ""), self.ctx)
         p = self.page
+        if a in ("goto", "wait_text") and not val:
+            val = tgt or (self.ctx["emr"]["login_url"] if a == "goto" else "")
         if a == "goto":
             try:
-                await p.goto(val, wait_until="domcontentloaded", timeout=20000)
+                await p.goto(val or self.ctx["emr"]["login_url"], wait_until="domcontentloaded", timeout=20000)
             except Exception:
                 raise StepError("failed", "Couldn't open the EMR address")
         elif a == "login":
@@ -210,6 +213,11 @@ class Runner:
         elif a == "find_client":
             c = self.ctx["client"]
             dobs = {c["dob"], us(c["dob"])}
+            box = p.get_by_label(re.compile(r"search", re.I))
+            if not await p.locator("tr", has_text=c["last_name"]).count() and await box.count():
+                await box.first.fill(c["last_name"])
+                await box.first.press("Enter")
+                await self.settle()
             rows = p.locator("tr")
             matches = []
             for i in range(await rows.count()):
@@ -226,6 +234,8 @@ class Runner:
         elif a == "check_duplicate":
             n = self.ctx["note"]
             rows = p.locator("tr").filter(has_text=us(n["service_date"])).filter(has_text=n["type_label"])
+            if n.get("start_time"):
+                rows = rows.filter(has_text=n["start_time"])
             if await rows.count():
                 await rows.first.get_by_role("link").first.click()
                 await self.settle()
@@ -424,7 +434,9 @@ class InputIn(BaseModel):
 
 @router.get("/jobs")
 async def list_jobs(m: dict = Depends(pro)):
-    jobs = await db.jobs.find({"user_id": m["user_id"]}, {"_id": 0, "steps": 0, "steps_log": 0}).sort("created_at", -1).to_list(60)
+    jobs = await db.jobs.find({"user_id": m["user_id"]}, {"_id": 0, "steps": 0, "steps_log": 0}).sort("created_at", -1).to_list(120)
+    seen = set()
+    jobs = [j for j in jobs if not j.get("note_id") or (j["note_id"] not in seen and not seen.add(j["note_id"]))][:60]
     ids = list({j["client_id"] for j in jobs if j.get("client_id")})
     cmap = {c["id"]: c for c in await db.clients.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "first_name": 1, "last_name": 1}).to_list(500)}
     for j in jobs:
@@ -601,9 +613,26 @@ async def teach(sid: str, body: TeachIn, m: dict = Depends(pro)):
         out = await llm_json("You turn plain-language EMR instructions into precise automation steps for entering behavioral health notes.",
                              f"{STEP_SCHEMA}\nAlways start with goto {{{{emr.login_url}}}} then login. Always include find_client before opening a chart, "
                              f"check_duplicate before creating a note, verify_field after entering text, a wait_text with mark entered after saving, "
-                             f"a wait_text with mark signed after signing, and verify_saved last.\nInstructions:\n{body.description}{screen}\n"
+                             f"a wait_text with mark signed after signing, and verify_saved last.\nExample of a complete skill for another EMR:\n"
+                             f"{json.dumps(DEMO_ENTRY_STEPS)}\nInstructions:\n{body.description}{screen}\n"
                              'Return {"steps": [...]}.')
-        return {"steps": out.get("steps", [])}
+        steps = []
+        for st in out.get("steps", []):
+            if not isinstance(st, dict) or st.get("action") not in ACTIONS:
+                continue
+            if st["action"] in ("goto", "wait_text", "verify_field") and not st.get("value"):
+                st["value"] = st.get("target") or ("{{emr.login_url}}" if st["action"] == "goto" else "")
+            steps.append({k: v for k, v in st.items() if k in ("action", "target", "value", "note", "mark", "uncertain")})
+        if not any(s.get("mark") for s in steps):
+            for i, s in enumerate(steps[1:], 1):
+                prev = steps[i - 1]
+                if s["action"] == "wait_text" and prev["action"] == "click":
+                    t = (prev.get("target") or "").lower()
+                    if "sign" in t:
+                        s.update(mark="signed", uncertain=True)
+                    elif "submit" in t or "save" in t:
+                        s.update(mark="entered", uncertain=True)
+        return {"steps": steps}
     out = await llm_text("You write concise formatting instructions for an AI that drafts behavioral health documentation.",
                          f"Turn this description of an agency's {'monthly summary' if sk['kind'] == 'summary' else 'progress note'} format into clear instructions "
                          f"(sections, order, length, tone). Output only the instructions.\n\n{body.description}")
@@ -644,6 +673,16 @@ async def activate_skill(sid: str, m: dict = Depends(pro)):
     if sk["emr_key"] == DEMO_EMR_KEY and not sk.get("last_test_passed"):
         raise HTTPException(409, "Pass a test first")
     await db.skills.update_one({"id": sid}, {"$set": {"status": "tested" if sk.get("last_test_passed") else "active"}})
+    return {"ok": True}
+
+
+@router.delete("/skills/{sid}")
+async def delete_skill(sid: str, m: dict = Depends(pro)):
+    sk = await own_skill(sid, m)
+    if sk.get("published_snapshot") or sk.get("seed"):
+        raise HTTPException(409, "Published skills can't be deleted")
+    await db.skills.delete_one({"id": sid})
+    await audit(m["user_id"], "skill.delete", sid)
     return {"ok": True}
 
 

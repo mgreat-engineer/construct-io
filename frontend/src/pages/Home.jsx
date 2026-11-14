@@ -34,7 +34,7 @@ export default function Home() {
     <div className="space-y-10">
       <div>
         <p className="text-sm text-muted-foreground">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p>
-        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight mt-1" data-testid="home-greeting">Hi{user?.firstName ? `, ${user.firstName}` : ""}</h1>
+        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight mt-1" data-testid="home-greeting">Hi{user?.firstName ? `, ${user.firstName}` : me.name ? `, ${me.name.split(" ")[0]}` : ""}</h1>
       </div>
       <div className="grid sm:grid-cols-2 gap-4">
         <Link to="/write" data-testid="home-write-note-btn" className="group rounded-2xl bg-primary text-primary-foreground p-6 sm:p-8 flex flex-col justify-between min-h-[150px] hover:opacity-95 transition-opacity">

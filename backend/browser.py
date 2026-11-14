@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
-from core import db, now, pro, logger, DEMO_EMR_BASE
+from core import db, now, pro, DEMO_EMR_BASE
 
 router = APIRouter(prefix="/api/browser")
 VIEW = {"width": 1280, "height": 800}

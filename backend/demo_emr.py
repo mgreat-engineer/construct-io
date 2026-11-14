@@ -1,11 +1,10 @@
 import hashlib
 import html
-from datetime import date
 
 from fastapi import APIRouter, Request, Form, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from core import db, now, new_id, DEMO_EMR_KEY
+from core import db, now, new_id
 
 router = APIRouter(prefix="/api/demo-emr")
 COOKIE = "nota_demo_emr"
@@ -149,10 +148,10 @@ async def chart(request: Request, cid: str):
     if not c:
         return need_login() if not t else page("Not found", "<p>Client not found</p>", t)
     notes = await db.demo_emr_notes.find({"tenant": t["username"], "client_id": cid}).sort("service_date", -1).to_list(200)
-    trs = "".join(f'<tr><td>{us(n["service_date"])}</td><td>{E(n["type"])}</td><td>{E(n["status"])}</td><td><a href="{B}/notes/{n["id"]}">View</a></td></tr>' for n in notes)
+    trs = "".join(f'<tr><td>{us(n["service_date"])}</td><td>{E(n.get("start", ""))}</td><td>{E(n["type"])}</td><td>{E(n["status"])}</td><td><a href="{B}/notes/{n["id"]}">View</a></td></tr>' for n in notes)
     return page("Chart", f'<h2>{E(c["first"])} {E(c["last"])}</h2><p>DOB {us(c["dob"])} &middot; {mrn(c["id"])} &middot; {E(c["program"])}</p>'
                          f'<h3>Progress Notes</h3><p><a href="{B}/clients/{cid}/notes/new"><button type="button">New Note</button></a></p>'
-                         f'<table><tr><th>Service Date</th><th>Type</th><th>Status</th><th></th></tr>{trs or "<tr><td colspan=4>No notes yet</td></tr>"}</table>', t)
+                         f'<table><tr><th>Service Date</th><th>Start</th><th>Type</th><th>Status</th><th></th></tr>{trs or "<tr><td colspan=5>No notes yet</td></tr>"}</table>', t)
 
 
 @router.get("/clients/{cid}/notes/new")

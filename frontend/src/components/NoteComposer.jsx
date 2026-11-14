@@ -200,7 +200,7 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
       <div className="rounded-2xl border bg-card p-5 space-y-4">
         <div className="flex items-center justify-between">
           <p className="font-medium flex items-center gap-2">{locked && <Lock className="h-4 w-4 text-muted-foreground" />}{isSummary ? "Summary" : "Note"}</p>
-          <button className="text-xs text-muted-foreground flex items-center gap-1 hover:text-foreground" onClick={openVersions} data-testid="note-versions-btn"><History className="h-3.5 w-3.5" />{n.versions.length} versions</button>
+          <button className="text-xs text-muted-foreground flex items-center gap-1 hover:text-foreground" onClick={openVersions} data-testid="note-versions-btn"><History className="h-3.5 w-3.5" />{n.versions.length} {n.versions.length === 1 ? "version" : "versions"}</button>
         </div>
         <Textarea value={f.text} readOnly={locked || gen} rows={14} data-testid="note-text" placeholder="Your note appears here."
           onChange={(e) => setF({ ...f, text: e.target.value })} className="leading-relaxed text-[15px]" />

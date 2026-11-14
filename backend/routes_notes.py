@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from core import (db, now, new_id, clean, worker, is_pro, llm_stream, llm_json, llm_text, age_group, audit, logger, LLM_KEY,
-                  NOTE_LIMIT, DEMO_EMR_KEY)
+from core import (db, now, new_id, clean, worker, is_pro, llm_stream, llm_json, age_group, audit, logger, LLM_KEY,
+                  NOTE_LIMIT)
 
 router = APIRouter(prefix="/api")
 
@@ -82,6 +82,9 @@ async def open_note(body: NoteOpenIn, m: dict = Depends(worker)):
     c = await db.clients.find_one({"id": body.client_id, "user_id": m["user_id"]})
     if not c:
         raise HTTPException(404, "Client not found")
+    import re as _re
+    if not _re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", body.month or ""):
+        raise HTTPException(422, "Month must be YYYY-MM")
     ex = await db.notes.find_one({"client_id": c["id"], "kind": "summary", "month": body.month}, {"_id": 0})
     if ex:
         return ex
@@ -98,9 +101,13 @@ async def open_note(body: NoteOpenIn, m: dict = Depends(worker)):
     return clean(n)
 
 
+async def archived_ids(user_id: str) -> list[str]:
+    return [c["id"] for c in await db.clients.find({"user_id": user_id, "archived": True}, {"id": 1}).to_list(5000)]
+
+
 @router.get("/notes")
 async def list_notes(status: str | None = None, client_id: str | None = None, m: dict = Depends(worker)):
-    q = {"user_id": m["user_id"]}
+    q = {"user_id": m["user_id"], "client_id": {"$nin": await archived_ids(m["user_id"])}}
     if client_id:
         q["client_id"] = client_id
     if status == "draft":
@@ -121,7 +128,7 @@ async def list_notes(status: str | None = None, client_id: str | None = None, m:
 
 @router.get("/home")
 async def home(m: dict = Depends(worker)):
-    u = {"user_id": m["user_id"]}
+    u = {"user_id": m["user_id"], "client_id": {"$nin": await archived_ids(m["user_id"])}}
     today = now()[:10]
     return {
         "drafts": await db.notes.count_documents({**u, "status": "draft", "text": {"$ne": ""}}),

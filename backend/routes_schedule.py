@@ -31,12 +31,17 @@ async def check_conflict(user_id: str, date: str, start: str, end: str, exclude:
         if mins(start) < mins(s["end"]) and mins(s["start"]) < mins(end):
             c = await db.clients.find_one({"id": s["client_id"]}, {"first_name": 1, "last_name": 1})
             who = f"{c['first_name']} {c['last_name']}" if c else "another client"
-            raise HTTPException(409, f"Overlaps with {who} ({s['start']}–{s['end']})")
+            def t12(t):
+                h, mm = map(int, t.split(":"))
+                return f"{(h + 11) % 12 + 1}:{mm:02d} {'PM' if h >= 12 else 'AM'}"
+            raise HTTPException(409, f"Overlaps with {who} ({t12(s['start'])}–{t12(s['end'])})")
 
 
 @router.get("/sessions")
 async def list_sessions(start: str, end: str, m: dict = Depends(worker)):
     sessions = await db.sessions.find({"user_id": m["user_id"], "date": {"$gte": start, "$lte": end}}, {"_id": 0}).sort([("date", 1), ("start", 1)]).to_list(1000)
+    arch = {c["id"] for c in await db.clients.find({"user_id": m["user_id"], "archived": True}, {"id": 1}).to_list(5000)}
+    sessions = [s for s in sessions if s["client_id"] not in arch]
     ids = list({s["client_id"] for s in sessions})
     cmap = {c["id"]: c for c in await db.clients.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "first_name": 1, "last_name": 1, "agency_id": 1}).to_list(1000)}
     for s in sessions:

@@ -174,7 +174,9 @@ async def download_document(did: str, m: dict = Depends(worker)):
 
 @router.delete("/documents/{did}")
 async def delete_document(did: str, m: dict = Depends(worker)):
-    await db.documents.update_one({"id": did, "user_id": m["user_id"]}, {"$set": {"is_deleted": True}})
+    r = await db.documents.update_one({"id": did, "user_id": m["user_id"], "is_deleted": False}, {"$set": {"is_deleted": True}})
+    if not r.matched_count:
+        raise HTTPException(404, "Not found")
     return {"ok": True}
 
 

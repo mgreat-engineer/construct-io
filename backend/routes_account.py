@@ -38,6 +38,22 @@ def emr_key_of(a: dict) -> str:
     return DEMO_EMR_KEY if a.get("emr_system") == "nota_demo" else (urlparse(a.get("emr_url") or "").netloc or "unknown")
 
 
+def check_emr_url(body: "AgencyIn"):
+    if body.emr_system == "nota_demo":
+        return
+    import ipaddress
+    import socket
+    u = urlparse(body.emr_url or "")
+    if u.scheme != "https" or not u.hostname:
+        raise HTTPException(422, "Enter the EMR login address (https://...)")
+    try:
+        ips = {i[4][0] for i in socket.getaddrinfo(u.hostname, None)}
+    except socket.gaierror:
+        raise HTTPException(422, "That EMR address can't be reached")
+    if any(not ipaddress.ip_address(ip).is_global for ip in ips):
+        raise HTTPException(422, "That EMR address isn't allowed")
+
+
 def public_agency(a: dict) -> dict:
     a = clean(dict(a))
     a.pop("emr_password_enc", None)
@@ -87,8 +103,7 @@ async def create_agency(body: AgencyIn, m: dict = Depends(worker)):
     cap = 3 if is_pro(m) else 10
     if count >= cap:
         raise HTTPException(409, f"Up to {cap} agency workspaces on your plan")
-    if body.emr_system != "nota_demo" and not (body.emr_url or "").startswith("http"):
-        raise HTTPException(422, "Enter the EMR login address (https://...)")
+    check_emr_url(body)
     a = {"id": new_id(), "user_id": m["user_id"], **body.model_dump(), "emr_connected": False, "created_at": now()}
     if body.emr_system == "nota_demo":
         a["emr_name"] = "Nota Demo EMR"
@@ -99,7 +114,11 @@ async def create_agency(body: AgencyIn, m: dict = Depends(worker)):
 
 @router.put("/agencies/{aid}")
 async def update_agency(aid: str, body: AgencyIn, m: dict = Depends(worker)):
-    r = await db.agencies.update_one({"id": aid, "user_id": m["user_id"]}, {"$set": body.model_dump()})
+    check_emr_url(body)
+    upd = body.model_dump()
+    if body.emr_system == "nota_demo":
+        upd.update(emr_name="Nota Demo EMR", emr_url=None)
+    r = await db.agencies.update_one({"id": aid, "user_id": m["user_id"]}, {"$set": upd})
     if not r.matched_count:
         raise HTTPException(404, "Not found")
     return public_agency(await db.agencies.find_one({"id": aid}))
