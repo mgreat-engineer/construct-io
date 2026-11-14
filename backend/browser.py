@@ -134,6 +134,17 @@ REC_JS = """(() => {
 })()"""
 
 
+def follow_tab(c: dict) -> bool:
+    """EMRs such as ICANotes Classic open the chart in a new tab; work in the newest open tab."""
+    pages = [p for p in c["ctx"].pages if not p.is_closed()]
+    if not pages:
+        return False
+    if c["page"] is not pages[-1]:
+        c["page"], c["live"] = pages[-1], None
+        c["page"].set_default_timeout(8000)
+    return True
+
+
 class BrowserManager:
     """Short-lived Playwright connections to the worker's Browserbase session. Nothing here needs to survive a restart."""
 
@@ -162,7 +173,7 @@ class BrowserManager:
             for attempt in (0, 1):
                 doc = await ensure(user_id, role)
                 c = self.conns.get(user_id)
-                if c and c["sid"] == doc["session_id"] and c["browser"].is_connected() and not c["page"].is_closed():
+                if c and c["sid"] == doc["session_id"] and c["browser"].is_connected() and follow_tab(c):
                     break
                 await self.drop(user_id)
                 try:
@@ -174,7 +185,8 @@ class BrowserManager:
                     ctx = browser.contexts[0]
                     page = ctx.pages[0] if ctx.pages else await ctx.new_page()
                     page.set_default_timeout(8000)
-                    c = self.conns[user_id] = {"sid": doc["session_id"], "browser": browser, "ctx": ctx, "page": page, "user_id": user_id, "rec": False}
+                    c = self.conns[user_id] = {"sid": doc["session_id"], "browser": browser, "ctx": ctx, "page": page, "user_id": user_id, "rec": False, "live": None}
+                    follow_tab(c)
                     logger.info("browser connect %dms", (time.monotonic() - t0) * 1000)
                     break
                 except Exception as e:
@@ -271,8 +283,14 @@ async def go(s: dict, url: str, wait: str = "commit"):
         raise HTTPException(422, "Couldn't open the page")
 
 
-async def live_url(sid: str) -> str:
-    return (await bb("GET", f"/sessions/{sid}/debug"))["debuggerFullscreenUrl"]
+async def live_url(s: dict) -> str:
+    key = (len(s["ctx"].pages), s["page"].url)
+    if not s["live"] or s["live"][0][0] != key[0]:
+        d = await bb("GET", f"/sessions/{s['sid']}/debug")
+        tabs = d.get("pages") or []
+        tab = next((t for t in reversed(tabs) if t.get("url") == s["page"].url), tabs[-1] if len(tabs) > 1 else None)
+        s["live"] = (key, (tab or d)["debuggerFullscreenUrl"])
+    return s["live"][1]
 
 
 @router.post("/open")
@@ -301,7 +319,7 @@ async def open_browser(body: OpenIn | None = None, m: dict = Depends(pro)):
             await go(s, login_url_of(a) if a else demo_base() + "/login")
         except HTTPException as e:
             logger.info("default EMR did not open: %s", e.detail)
-    out = {"live_url": await live_url(s["sid"]), "sid": s["sid"][-8:], "url": shown_url(s), "agency_id": s.get("agency_id"), "busy": working}
+    out = {"live_url": await live_url(s), "sid": s["sid"][-8:], "url": shown_url(s), "agency_id": s.get("agency_id"), "busy": working}
     logger.info("browser open %dms", (time.monotonic() - t0) * 1000)
     return out
 
@@ -313,7 +331,11 @@ async def status(m: dict = Depends(pro)):
         return {"open": False}
     doc = await db.browser_sessions.find_one({"user_id": m["user_id"]}, {"recording": 1}) or {}
     await db.browser_sessions.update_one({"user_id": m["user_id"]}, {"$set": {"last_seen": time.time()}})
-    return {"open": True, "sid": s["sid"][-8:], "url": shown_url(s), "agency_id": s.get("agency_id"), "busy": await busy(m["user_id"]),
+    try:
+        live = await live_url(s)
+    except HTTPException:
+        live = None
+    return {"open": True, "sid": s["sid"][-8:], "live_url": live, "tabs": len(s["ctx"].pages), "url": shown_url(s), "agency_id": s.get("agency_id"), "busy": await busy(m["user_id"]),
             "recording": bool(doc.get("recording"))}
 
 
