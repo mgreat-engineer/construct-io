@@ -78,6 +78,16 @@
 - Limits: Browserbase project concurrency is 3 sessions; BAA with Browserbase required before real client data (Compliance checklist item baa_browser)
 - Check script: /app/backend/tests/bb_check.py
 
+## Implemented (2026-06): notaBH Desktop v0.1 (Electron) — /app/desktop
+- Product direction: mobile/web = write and approve notes; EMR submission happens in notaBH Desktop (Windows/Mac) on the worker's computer. Cloud browser (Browserbase) still exists for users who never opened Desktop, stress tests and the no-skill agent
+- desktop/main.js: window = left panel (web app route /desktop, 400px) + toolbar + EMR browser (persistent partition persist:emr). preload exposes window.notabhDesktop (run, resume, cancel, openEmr, onEvent) to the app origin only
+- desktop/executor.js + pagelib.js: JS port of the skill Runner (goto, login, fill, select, check, click, upload_signature, wait_text, find_client with name+DOB+EMR ID, check_duplicate, verify_field, verify_saved). Visible arrow overlay + real CDP mouse events. No AI self-heal / popup dismissal / no-skill agent / vision (ICANotes Classic) yet
+- backend/desktop.py: /api/desktop/claim (sets users.desktop_seen; atomically claims next queued skill job, returns rendered steps + EMR login + signature), /jobs/{id}/event, /jobs/{id}/finish, /test (Demo EMR test job), /downloads (GET public, PUT admin). automation.finish_job extracted; for_desktop() makes the cloud queue skip jobs of users with desktop_seen; desktop jobs with no heartbeat for 120s are marked needs_attention
+- frontend/pages/Desktop.jsx: runner panel inside Electron, download page in a normal browser; Landing shows download buttons when URLs are set
+- Build: .github/workflows/desktop.yml (windows-latest + macos-latest, electron-builder, unsigned; artifacts + release tag desktop-latest)
+- Verified on Linux Electron under Xvfb against preview (desktop/test_drive.py): Demo EMR test note and a real approved note both ended verified. NOT verified: Windows/Mac installers, production, real EMRs
+- EMR password is sent to the signed-in desktop app over HTTPS for the login step (move to OS keychain later)
+
 ## Backlog
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live

@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 12 — notaBH Desktop v0.1 backend + landing-page downloads. 17/17 pytest acceptance in test_iteration12_desktop.py (31.8s). Full API contract covered: POST /api/desktop/test -> 200+job_id and 409 while one is open; POST /api/desktop/claim as pro returns the test job with steps fully rendered (no '{{' left in any target/value), emr.login_url endswith /api/demo-emr/login, client Jordan Testcase with emr_id, base64 signature decodes, and in Mongo the job flips to status=running runner=desktop; a second claim while live returns {job:null}; starter -> 403 on both test and claim. Event flow: level/msg/step appends to steps_log and sets current_step; mark='entered' then 'signed' set job.result accordingly. Finish: unknown status -> 422; verified ends the job; finish twice is harmless; another user's job id -> 404 (admin trying to finish pro's job). Cancel: POST /api/jobs/{id}/cancel on a claimed desktop job -> subsequent event returns {cancel:true}; finish cancelled transitions status cleanly. Real note: created session+note for Maya Rivera (c4975a63-...) on 2031-08-14, patched text, approved while pro has desktop_seen set; after 6s the job stayed queued (cloud correctly skipped it); /desktop/claim returned the note with client first_name='Maya', her emr_id, and the note text; finish {status:'needs_attention', error:'test'} set note.entry_status=needs_attention and job.error='test'. Session+note+signing_log cleaned up at teardown. Heartbeat reaper: claimed a test job, set jobs.desktop_beat to 5 min ago, within ~16s reap_jobs flipped status to needs_attention with 'Interrupted...'. for_desktop unit: stress scenario and mode='agent' return False even for desktop_seen users; desktop_only forces True; mode='skill' + desktop_seen -> True; no desktop_seen -> False. Cloud regression: admin (desktop_seen unset) POST /api/skills/a53ade46-7291-4020-bae1-968424ba4cca/test {runs:1} -> job verified in the cloud browser with runner != 'desktop'. Downloads: GET /api/desktop/downloads unauth -> {win:'',mac:''}; PUT as pro -> 403; PUT admin with http:// -> 422; PUT admin with https URLs persists and GET reflects it; reset to empty persists. Frontend landing page (/) correctly shows download-windows-btn / download-mac-btn with the admin-set hrefs and hides them again after reset (screenshot captured). Final cleanup verified: desktop_seen unset on all four test users, downloads reset to {'',''}, no open test/running jobs for the test users.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Landing hero CTA row", "issues": ["With admin-published downloads the hero row shows 4 CTAs (Start in minutes / Download for Windows / Download for Mac / Pricing). On a 1280-wide viewport the primary 'Start in minutes' button wraps to two lines because the Download buttons wedge in between. Consider moving DesktopLinks to a secondary row or dropping the Pricing link inline when download buttons are visible."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration12_desktop.py",
+    "/app/test_reports/pytest/iteration12.xml"
+  ],
+  "action_items": [
+    "Nice-to-have: tweak Landing hero layout so the primary CTA doesn't wrap when Windows+Mac download buttons are published.",
+    "Note for future testers: a long-lived Electron app from a prior Xvfb run was still polling /api/desktop/claim when this iteration began — it stole the first queued note of the pro user mid-test. Always `pkill -f node_modules/electron` before running desktop API tests."
+  ],
+  "critical_code_review_comments": [
+    "desktop.py claim(): LIVE check uses A.LIVE (running/needs_input/paused) but then filters queued jobs — if a queued job's user also has a live cloud job in-flight we correctly return null, good. The check `if m.get('queue_paused')` reads from the auth payload rather than re-reading users.queue_paused — fine today because `pro` dependency embeds the user dict, but if that ever caches, a worker who pauses from a different device wouldn't see it reflected in claim. Low risk.",
+    "desktop.py mine(): returns 404 even for a job that exists but was never claimed by desktop (runner != 'desktop'). That means event/finish on a cloud-path job silently 404s — intended, but worth a one-line comment so future contributors don't try to reuse these endpoints for cloud jobs.",
+    "desktop.py event(): the signing_log insert for mark='signed' is also performed by automation.run_job's mark() helper for cloud runs. Both paths write 'signed_in_emr', which is correct; just confirm the UI de-duplicates by (note_id, version, event) when rendering the audit trail.",
+    "automation.for_desktop(): default mode is 'skill' when absent — be careful if any future enqueue forgets to set 'mode', because a desktop_seen user would then route the job to desktop silently. An explicit default or an assertion in enqueue_note would be safer.",
+    "automation.reap_jobs(): uses `desktop_beat < 120s ago`. Because queue_loop runs reap every 8 iterations (~16s), observed worst-case latency is 120+16s. Fine.",
+    "desktop.py set_downloads: `audit(..., 'desktop.downloads', '')` passes an empty resource id; consider logging the saved URLs (or at least their presence flags) in the audit detail for traceability.",
+    "Desktop.jsx (runner panel): sending.current chain never resets on claim; if a POST /event ever rejects the chain is swallowed by the .catch(()=>{}) but the chain lives forever. Fine today, worth a note."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration12_desktop.py"
+  ],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% of in-scope landing-page download-button checks"},
+  "test_credentials": "Clerk tickets via /app/scripts/e2e_smoke.py token_for(<email>). Accounts from /app/memory/test_credentials.md.",
+  "seed_data_creation": "TestRealNote created one pro session on 2031-08-14 for Maya Rivera and one note; both plus signing_log entries were deleted at teardown. TestDownloads toggled settings.desktop_downloads and then reset to {'':''}. No other data touched; Maya Rivera client record untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Reusable suite /app/backend/tests/test_iteration12_desktop.py — run serial with `-n 0` (classes share pro-user state via desktop_seen and the single-live-job-per-user rule). Pretest: `pkill -f node_modules/electron` to avoid a stray Electron claimer stealing queued notes. Seeded admin demo entry skill id: a53ade46-7291-4020-bae1-968424ba4cca. Maya client id: c4975a63-2bc5-496f-a410-498226a7457a (NEVER purge). Cleanup fixture already unsets desktop_seen on module teardown and cancels any open test-user jobs. Final DB state verified at end of this iteration: desktop_seen=None for pro/starter/admin, downloads={'',''}, no open jobs for test users. Optional Electron end-to-end not re-run this iteration.",
+  "rca of the issue": "No defects. One intermittent-looking failure during my first run (TestRealNote cloud-picked-it-up assertion) was traced to a long-lived Electron app process from main agent's earlier manual verification that was still polling /api/desktop/claim — it stole the queued note before my 6s wait and moved it to running with runner=desktop. After `pkill -f node_modules/electron` the test passes deterministically, confirming the cloud queue correctly honours desktop_seen (for_desktop returns True so queue_loop skips the job)."
+}

@@ -26,7 +26,7 @@ export const PlanCard = ({ p, action }) => (
 const DesktopLinks = () => {
   const [links, setLinks] = useState(null);
   useEffect(() => { fetch(`${API}/desktop/downloads`).then((r) => r.json()).then(setLinks).catch(() => {}); }, []);
-  return links && (links.win || links.mac) ? <DownloadButtons links={links} /> : null;
+  return links && (links.win || links.mac) ? <div className="basis-full w-full order-last"><DownloadButtons links={links} /></div> : null;
 };
 
 export default function Landing() {
@@ -45,7 +45,7 @@ export default function Landing() {
           <p className="text-sm text-primary font-medium">For behavioral health workers</p>
           <h1 className="mt-4 text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight leading-[1.05]">Notes that know your clients.</h1>
           <p className="mt-6 text-base sm:text-lg text-muted-foreground max-w-xl">Tap a word. notaBH writes the complete, individualized note, and on Pro, enters and submits it in your EMR.</p>
-          <div className="mt-8 flex gap-3">
+          <div className="mt-8 flex flex-wrap gap-3">
             <Link to="/sign-up" className="inline-flex items-center gap-2 rounded-xl bg-primary text-primary-foreground px-5 py-3 text-sm font-medium hover:opacity-95" data-testid="hero-get-started-btn">Start in minutes <ArrowRight className="h-4 w-4" /></Link>
             <DesktopLinks />
             <a href="#pricing" className="inline-flex items-center rounded-xl border px-5 py-3 text-sm font-medium hover:bg-secondary" data-testid="hero-pricing-link">Pricing</a>
