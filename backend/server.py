@@ -11,13 +11,13 @@ from starlette.concurrency import run_in_threadpool
 
 from core import db, init_storage, logger, RETIRED_ROLES, encrypt_existing, now, PUBLIC
 from clerk_auth import clerk_router
-import routes_account, routes_clients, routes_schedule, routes_notes, billing, demo_emr, browser, automation, routes_admin, compliance, pods
+import routes_account, routes_clients, routes_schedule, routes_notes, billing, demo_emr, browser, automation, routes_admin, compliance, pods, desktop
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 app = FastAPI(title="notaBH")
 
 for r in (routes_account.router, routes_clients.router, routes_schedule.router, routes_notes.router, billing.router,
-          demo_emr.router, browser.router, automation.router, routes_admin.router, compliance.router, clerk_router):
+          demo_emr.router, browser.router, automation.router, routes_admin.router, compliance.router, desktop.router, clerk_router):
     app.include_router(r)
 
 

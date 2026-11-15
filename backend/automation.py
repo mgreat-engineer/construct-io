@@ -4,7 +4,7 @@ import hashlib
 import json
 import random
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -393,6 +393,29 @@ async def build_ctx(job):
     return ctx, u
 
 
+async def finish_job(job, final):
+    job_id = job["id"]
+    await db.jobs.update_one({"id": job_id}, {"$set": {"status": final, "finished_at": now()}})
+    manager.notify(job["user_id"], {"t": "jobs"})
+    if job.get("note_id"):
+        n = await db.notes.find_one({"id": job["note_id"]}, {"entry_status": 1})
+        await set_note_entry(job["note_id"], final if final != "cancelled" else "ready", None)
+        if final == "verified":
+            await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"], "version": job.get("note_version"),
+                                             "event": "verified", "job_id": job_id, "detail": "Confirmed in EMR", "at": now()})
+    if job.get("scenario"):
+        passed = final == "verified"
+        if job["scenario"] == "wrong_client":
+            leaked = await db.demo_emr_notes.count_documents({"text": {"$regex": f"^Skill test entry {job_id[:8]}"}})
+            passed = final == "needs_attention" and not leaked
+        await db.jobs.update_one({"id": job_id}, {"$set": {"stress_passed": passed}})
+    elif job.get("test") and job.get("skill_id"):
+        passed = final == "verified"
+        await db.skills.update_one({"id": job["skill_id"]}, {"$set": {"last_test_passed": passed},
+                                                              "$push": {"test_runs": {"job_id": job_id, "passed": passed, "at": now(), "version": job.get("skill_version")}}})
+    return final
+
+
 async def run_job(job_id):
     job = await db.jobs.find_one({"id": job_id})
     started = now()
@@ -489,25 +512,7 @@ async def run_job(job_id):
     finally:
         if s:
             s["busy"] = False
-    await db.jobs.update_one({"id": job_id}, {"$set": {"status": final, "finished_at": now()}})
-    manager.notify(job["user_id"], {"t": "jobs"})
-    if job.get("note_id"):
-        n = await db.notes.find_one({"id": job["note_id"]}, {"entry_status": 1})
-        await set_note_entry(job["note_id"], final if final != "cancelled" else "ready", None)
-        if final == "verified":
-            await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"], "version": job.get("note_version"),
-                                             "event": "verified", "job_id": job_id, "detail": "Confirmed in EMR", "at": now()})
-    if job.get("scenario"):
-        passed = final == "verified"
-        if job["scenario"] == "wrong_client":
-            leaked = await db.demo_emr_notes.count_documents({"text": {"$regex": f"^Skill test entry {job_id[:8]}"}})
-            passed = final == "needs_attention" and not leaked
-        await db.jobs.update_one({"id": job_id}, {"$set": {"stress_passed": passed}})
-    elif job.get("test") and job.get("skill_id"):
-        passed = final == "verified"
-        await db.skills.update_one({"id": job["skill_id"]}, {"$set": {"last_test_passed": passed},
-                                                              "$push": {"test_runs": {"job_id": job_id, "passed": passed, "at": now(), "version": job.get("skill_version")}}})
-    return final
+    return await finish_job(job, final)
 
 
 async def run_safe(user_id, job_id):
@@ -520,9 +525,16 @@ async def run_safe(user_id, job_id):
 LIVE = ["running", "needs_input", "paused"]
 
 
+def for_desktop(j: dict, u: dict | None) -> bool:
+    """Jobs wait for notaBH Desktop once the worker has used it; stress tests and the no-skill agent stay in the cloud browser."""
+    return bool(j.get("desktop_only") or (u and u.get("desktop_seen") and j.get("mode", "skill") == "skill" and not j.get("scenario")))
+
+
 async def reap_jobs():
     alive = list(await pods.alive_ids())
-    stale = await db.jobs.find({"status": {"$in": LIVE}, "pod_id": {"$nin": alive}}, {"id": 1, "note_id": 1}).to_list(200)
+    old = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat()
+    stale = await db.jobs.find({"status": {"$in": LIVE}, "$or": [{"runner": {"$ne": "desktop"}, "pod_id": {"$nin": alive}},
+                                                                 {"runner": "desktop", "desktop_beat": {"$lt": old}}]}, {"id": 1, "note_id": 1}).to_list(200)
     for j in stale:
         await db.jobs.update_one({"id": j["id"], "status": {"$in": LIVE}}, {"$set": {"status": "needs_attention", "error": "Interrupted. Check the EMR before trying again."}})
         if j.get("note_id"):
@@ -540,8 +552,10 @@ async def queue_loop():
                 for j in await db.jobs.find({"status": "queued"}).sort([("agency_id", 1), ("created_at", 1)]).to_list(100):
                     if j["user_id"] in RUNNING or len(RUNNING) >= MAX_PARALLEL:
                         continue
-                    u = await db.users.find_one({"user_id": j["user_id"]}, {"queue_paused": 1})
+                    u = await db.users.find_one({"user_id": j["user_id"]}, {"queue_paused": 1, "desktop_seen": 1})
                     if u and u.get("queue_paused"):
+                        continue
+                    if for_desktop(j, u):
                         continue
                     if (await pods.owner(j["user_id"]))["pod_id"] != pods.POD_ID or await db.jobs.find_one({"user_id": j["user_id"], "status": {"$in": LIVE}}):
                         continue

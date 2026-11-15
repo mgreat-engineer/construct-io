@@ -1,0 +1,85 @@
+// Runs inside the EMR page: finds controls by their visible labels and draws the agent's arrow.
+module.exports = `(() => {
+  if (window.__nb) return;
+  const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const low = (s) => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const names = (e) => {
+    const out = [];
+    if (e.id) { const l = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (l) out.push(l.innerText); }
+    const wrap = e.closest('label'); if (wrap) out.push(wrap.innerText);
+    out.push(e.getAttribute('aria-label'), e.placeholder, e.title);
+    if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName) || ['submit', 'button'].includes(e.type)) out.push(e.innerText, e.value);
+    out.push(e.name);
+    return out.map(low).filter(Boolean);
+  };
+  const SEL = {
+    click: 'button,a,[role=button],input[type=submit],input[type=button]',
+    fill: 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=submit]):not([type=button]),textarea',
+    select: 'select', check: 'input[type=checkbox],input[type=radio]', upload: 'input[type=file]',
+  };
+  let cur = null;
+  const nb = window.__nb = {
+    el: null,
+    find(target, kind) {
+      const t = low(target);
+      const els = [...document.querySelectorAll(SEL[kind] || SEL.click)].filter((e) => kind === 'upload' || vis(e));
+      const pick = (test) => els.find((e) => names(e).some(test));
+      nb.el = pick((n) => n === t) || pick((n) => n.startsWith(t)) || pick((n) => n.includes(t)) || null;
+      return nb.point();
+    },
+    point() {
+      if (!nb.el) return null;
+      nb.el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      let e = nb.el;
+      if (!vis(e) && e.id) e = document.querySelector('label[for="' + CSS.escape(e.id) + '"]') || e;
+      const r = e.getBoundingClientRect();
+      return { x: Math.round(r.left + Math.min(r.width / 2, 140)), y: Math.round(r.top + r.height / 2), tag: nb.el.tagName, type: nb.el.type || '' };
+    },
+    set(v) {
+      const e = nb.el;
+      const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      e.focus();
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, v);
+      e.dispatchEvent(new Event('input', { bubbles: true }));
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+      return e.value;
+    },
+    choose(v) {
+      const e = nb.el, t = low(v);
+      const o = [...e.options].find((x) => low(x.text) === t) || [...e.options].find((x) => low(x.value) === t);
+      if (!o) return false;
+      e.value = o.value;
+      e.dispatchEvent(new Event('input', { bubbles: true }));
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    },
+    rows(parts) {
+      return [...document.querySelectorAll('tr')].map((r, i) => ({ i, t: low(r.innerText) })).filter((r) => parts.every((p) => r.t.includes(low(p))));
+    },
+    rowLink(i) {
+      nb.el = document.querySelectorAll('tr')[i].querySelector('a');
+      return nb.point();
+    },
+    cursor(x, y, press) {
+      if (!cur || !cur.isConnected) {
+        cur = document.createElement('div');
+        cur.setAttribute('data-notabh-cursor', '');
+        cur.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:26px;height:26px;transition:transform .45s cubic-bezier(.2,.7,.2,1);filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))';
+        cur.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 2l7.5 18 2.4-7.1L21 10.5z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+        const last = window.__nbLast || { x: innerWidth / 2, y: innerHeight / 2 };
+        cur.style.transform = 'translate(' + last.x + 'px,' + last.y + 'px)';
+        document.documentElement.appendChild(cur);
+        cur.getBoundingClientRect();
+      }
+      cur.style.transform = 'translate(' + (x - 4) + 'px,' + (y - 2) + 'px)';
+      window.__nbLast = { x, y };
+      if (press) {
+        const rp = document.createElement('div');
+        rp.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;left:' + (x - 16) + 'px;top:' + (y - 16) + 'px;width:32px;height:32px;border-radius:50%;border:3px solid #2563eb;opacity:.9;transition:transform .4s ease-out,opacity .4s ease-out';
+        document.documentElement.appendChild(rp);
+        requestAnimationFrame(() => { rp.style.transform = 'scale(1.9)'; rp.style.opacity = '0'; });
+        setTimeout(() => rp.remove(), 450);
+      }
+    },
+  };
+})()`;

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { Show, SignIn, SignUp } from "@clerk/react";
 import { Toaster } from "@/components/ui/sonner";
 import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
+import Desktop from "@/pages/Desktop";
 import AppShell from "@/components/layout/AppShell";
 import { IdleGuard, ClearIdle } from "@/components/IdleGuard";
 import { MeProvider, useMe } from "@/lib/me";
@@ -67,6 +68,7 @@ function App() {
           <Route path="/sign-in/*" element={<AuthPage><SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp /></AuthPage>} />
           <Route path="/sign-up/*" element={<AuthPage><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthPage>} />
           <Route path="/" element={<><Show when="signed-out"><Landing /></Show><Show when="signed-in"><MeProvider><Gate><Home /></Gate></MeProvider></Show></>} />
+          <Route path="/desktop" element={<Private bare><Desktop /></Private>} />
           <Route path="/onboarding" element={<Private bare><Onboarding /></Private>} />
           <Route path="/payment/:result" element={<Private bare><PaymentResult /></Private>} />
           <Route path="/write" element={P(<WriteNote />)} />
