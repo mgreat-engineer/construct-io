@@ -180,6 +180,7 @@ EMRS = {
     "icanotes_plus": ("ICANotes+", "https://app.icanotes.com/landing"),
     "carecloud": ("CareCloud", "https://community.carecloud.com/"),
     "airfistuus": ("Airfistuus", "https://airfistuus.com/login"),
+    "crediblebh": ("Credible BH", "https://login.crediblebh.com/"),
 }
 NOTE_LIMIT = 500
 PLANS = {"starter": {"name": "Starter", "price": 50.98, "lookup": "nota_starter_monthly"},
