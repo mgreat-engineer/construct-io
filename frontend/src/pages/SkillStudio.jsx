@@ -14,7 +14,7 @@ import { Card, Empty, Field, PageHead } from "@/pages/_parts";
 import { useApi, errMsg } from "@/lib/api";
 import { useMe } from "@/lib/me";
 
-const ACTIONS = ["goto", "login", "fill", "click", "select", "check", "upload_signature", "wait_text", "find_client", "check_duplicate", "verify_field", "verify_saved"];
+const ACTIONS = ["goto", "login", "fill", "click", "select", "check", "upload_signature", "wait_text", "find_client", "check_duplicate", "verify_field", "verify_saved", "see_click", "see_type", "see_key"];
 const KIND = { entry: "Note entry", format: "Note format", summary: "Monthly summary" };
 
 const StepsEditor = ({ steps, onChange, readonly }) => {
@@ -40,8 +40,14 @@ const StepsEditor = ({ steps, onChange, readonly }) => {
             </div>
             {!["login", "find_client", "check_duplicate", "verify_saved"].includes(s.action) && (
               <div className="grid sm:grid-cols-2 gap-2">
-                {!["goto", "wait_text"].includes(s.action) && <Input className="h-9" placeholder="Target label / button" value={s.target || ""} onChange={(e) => set(i, { target: e.target.value })} readOnly={readonly} data-testid={`step-target-${i}`} />}
-                {["goto", "fill", "select", "wait_text", "verify_field"].includes(s.action) && <Input className="h-9" placeholder="Value or {{template}}" value={s.value || ""} onChange={(e) => set(i, { value: e.target.value })} readOnly={readonly} data-testid={`step-value-${i}`} />}
+                {!["goto", "wait_text", "see_type", "see_key"].includes(s.action) && <Input className="h-9" placeholder="Target label / button" value={s.target || ""} onChange={(e) => set(i, { target: e.target.value })} readOnly={readonly} data-testid={`step-target-${i}`} />}
+                {["goto", "fill", "select", "wait_text", "verify_field", "see_type", "see_key"].includes(s.action) && <Input className="h-9" placeholder="Value or {{template}}" value={s.value || ""} onChange={(e) => set(i, { value: e.target.value })} readOnly={readonly} data-testid={`step-value-${i}`} />}
+              </div>
+            )}
+            {(s.why !== undefined || s.where) && (
+              <div className="space-y-1">
+                <Input className="h-9" placeholder="Why this step is needed" value={s.why || ""} onChange={(e) => set(i, { why: e.target.value })} readOnly={readonly} data-testid={`step-why-${i}`} />
+                {s.where?.at && <p className="text-xs text-muted-foreground" data-testid={`step-where-${i}`}>Where: {s.where.at} of the screen{s.where.page ? `, page “${s.where.page}”` : ""}</p>}
               </div>
             )}
           </div>

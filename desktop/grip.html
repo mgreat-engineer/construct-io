@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; height: 100%; background: #dcdfe4; cursor: col-resize; }
+  body:hover, body.on { background: #2563eb; }
+</style>
+</head>
+<body title="Drag to resize">
+<script>
+  const b = document.body;
+  b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); b.classList.add('on'); };
+  b.onpointermove = (e) => { if (b.hasPointerCapture(e.pointerId)) window.bar.send('drag', e.screenX); };
+  b.onpointerup = (e) => { b.releasePointerCapture(e.pointerId); b.classList.remove('on'); };
+</script>
+</body>
+</html>

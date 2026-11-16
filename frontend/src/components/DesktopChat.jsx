@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Check, AlertCircle, Loader2, Lightbulb, MousePointer2, Play, ExternalLink } from "lucide-react";
+import { ArrowUp, Square, Check, AlertCircle, Loader2, Lightbulb, MousePointer2, Play, ExternalLink, Eye, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useDesktopAgent } from "@/lib/desktopAgent";
@@ -18,6 +18,24 @@ const Line = ({ item, live }) => {
       </div>
     );
   }
+  if (item.role === "skill") {
+    return (
+      <div className="rounded-xl border p-3 space-y-2" data-testid="chat-skill-card">
+        <p className="text-sm font-medium flex items-center gap-1.5"><Sparkles className="h-4 w-4 text-primary" />{item.text}</p>
+        <p className="text-xs text-muted-foreground">{item.steps.length} steps {item.how}. It is a draft: review and test it before it is used.</p>
+        <ol className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+          {item.steps.map((s, i) => (
+            <li key={i} className="text-xs" data-testid="chat-skill-step">
+              <span className="font-medium">{i + 1}. {s.note || s.action}</span>
+              {s.where?.at && <span className="text-muted-foreground"> · {s.where.at}{s.where.page ? `, ${s.where.page}` : ""}</span>}
+              {s.why && <span className="block text-muted-foreground">Why: {s.why}</span>}
+            </li>
+          ))}
+        </ol>
+        <Button size="sm" variant="outline" onClick={() => window.notabhDesktop.openApp("/skills")} data-testid="chat-skill-open-btn">Review in Skills</Button>
+      </div>
+    );
+  }
   const icon = item.role === "error" ? <AlertCircle className="h-3.5 w-3.5 text-rose-600" />
     : item.role === "ok" ? <Check className="h-3.5 w-3.5 text-emerald-600" />
       : item.role === "step" ? (live ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> : <MousePointer2 className="h-3.5 w-3.5 text-muted-foreground" />) : null;
@@ -30,7 +48,7 @@ const Line = ({ item, live }) => {
 
 export const DesktopChat = () => {
   const { me } = useMe();
-  const { items, busy, job, waiting, ask, reply, stop, send, test } = useDesktopAgent();
+  const { items, busy, job, waiting, ask, reply, stop, send, test, watching, watch, stopWatch, saveable, saveRun } = useDesktopAgent();
   const [q, setQ] = useState("");
   const end = useRef(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [items, busy, ask]);
@@ -42,12 +60,14 @@ export const DesktopChat = () => {
       <header className="flex items-center justify-between px-4 h-12 border-b shrink-0">
         <p className="text-base font-semibold tracking-tight">notaBH<span className="text-primary">.</span></p>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground" data-testid="desktop-waiting">{waiting} waiting</span>
+          {waiting > 0 && <span className="text-xs text-muted-foreground whitespace-nowrap" data-testid="desktop-waiting">{waiting} waiting</span>}
+          {watching ? <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={stopWatch} data-testid="watch-stop-btn"><Square className="h-3 w-3 mr-1" />Stop ({watching.count})</Button>
+            : <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={watch} data-testid="watch-me-btn"><Eye className="h-3.5 w-3.5 mr-1" />Watch me</Button>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-7 text-xs" data-testid="desktop-menu-btn">EMR</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {agencies.map((a) => <DropdownMenuItem key={a.id} onClick={() => window.notabhDesktop.openEmr(a.emr_login_url)} data-testid={`desktop-open-emr-${a.id}`}><ExternalLink className="h-3.5 w-3.5 mr-2" />Open {a.emr_name || a.name}</DropdownMenuItem>)}
-              <DropdownMenuItem disabled={busy} onClick={test} data-testid="desktop-test-btn"><Play className="h-3.5 w-3.5 mr-2" />Run a test note on the Demo EMR</DropdownMenuItem>
+              <DropdownMenuItem disabled={busy || !!watching} onClick={test} data-testid="desktop-test-btn"><Play className="h-3.5 w-3.5 mr-2" />Run a test note on the Demo EMR</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -72,13 +92,15 @@ export const DesktopChat = () => {
             </div>
           </div>
         )}
+        {saveable && !busy && <Button size="sm" variant="outline" onClick={saveRun} data-testid="save-as-skill-btn"><Sparkles className="h-3.5 w-3.5 mr-1.5" />Save as skill</Button>}
+        {watching && <p className="flex items-center gap-2 text-xs text-rose-600" data-testid="watching-banner"><span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />Watching your clicks. Passwords typed in normal sign-in boxes are not recorded.</p>}
         <div ref={end} />
       </div>
 
       <div className="p-3 shrink-0">
         {job && <p className="mb-2 text-xs text-muted-foreground" data-testid="desktop-status">Entering note for {job.client.first_name} {job.client.last_name}</p>}
         <div className="rounded-2xl border bg-card p-2 shadow-sm focus-within:border-primary transition-colors">
-          <textarea rows={2} value={q} onChange={(e) => setQ(e.target.value)} disabled={busy} placeholder={busy ? "Working… press stop to interrupt" : "Tell me what to do in your EMR"}
+          <textarea rows={2} value={q} onChange={(e) => setQ(e.target.value)} disabled={busy} placeholder={watching ? "Explain what you're doing (optional)" : busy ? "Working… press stop to interrupt" : "Tell me what to do in your EMR"}
             className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-muted-foreground disabled:opacity-60"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } }} data-testid="chat-input" />
           <div className="flex justify-end">

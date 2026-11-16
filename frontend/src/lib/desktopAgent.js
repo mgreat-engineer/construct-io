@@ -16,7 +16,11 @@ export function useDesktopAgent() {
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState(null);
   const [waiting, setWaiting] = useState(0);
-  const [ask, setAsk] = useState(null);
+  const [ask, setAskRaw] = useState(null);
+  const [watching, setWatching] = useState(null);
+  const [saveable, setSaveable] = useState(null);
+  const explain = useRef([]);
+  const setAsk = useCallback((a) => { if (a) bridge().workspace(true); setAskRaw(a); }, []);
   const working = useRef(false);
   const stopped = useRef(false);
   const current = useRef(null);
@@ -32,11 +36,12 @@ export function useDesktopAgent() {
   useEffect(() => { api.get(`/browser/chat?session_id=${sessionId()}`).then((r) => setItems(r.data.map((m) => ({ role: m.role, text: m.text })))).catch(() => {}); }, [api]);
 
   useEffect(() => bridge().onEvent((ev) => {
+    if (ev.id === "rec") { setWatching((w) => (w ? { count: ev.count } : w)); return; }
     if (ev.id !== "agent" && ev.id !== current.current) return;
     if (ev.level === "wait") setAsk({ kind: "wait", text: ev.msg });
     else if (ev.msg) push(ev.level || "step", ev.msg);
     if (ev.id !== "agent") report(ev.id, { level: ev.level || "step", msg: ev.msg || "", step: ev.step ?? null, mark: ev.mark || null });
-  }), [push, report]);
+  }), [push, report, setAsk]);
 
   useEffect(() => {
     const t = setInterval(() => { if (current.current) report(current.current, { level: "beat", msg: "" }); }, 30000);
@@ -60,10 +65,14 @@ export function useDesktopAgent() {
   const loop = useCallback(async (message, jb) => {
     const history = [];
     const flags = {};
+    const trail = [];
+    let url = "";
+    setSaveable(null);
     let msg = message, last = "", same = 0, result = null, error = "", start = false;
     try {
       for (let turn = 1; turn <= MAX_TURNS && !stopped.current; turn++) {
         const screen = await bridge().observe();
+        url = screen.url || url;
         const { data } = await api.post("/desktop/agent", { session_id: sessionId(), message: msg, job_id: jb?.id || null, screen, history, flags });
         msg = "";
         if (stopped.current) break;
@@ -84,11 +93,13 @@ export function useDesktopAgent() {
         (res.flags || []).forEach((f) => { flags[f] = true; });
         if (res.verified) { push("ok", res.msg); result = "verified"; break; }
         if (res.fatal) { error = res.msg; result = res.fatal; break; }
+        if (res.ok) trail.push({ action: a.action, name: a.name, value: a.value, raw: a.raw, x: res.x, y: res.y, size: screen.size, page: screen.title, say: data.say });
         history.push(`${turn}. ${a.action} ${a.name || a.value || ""} -> ${res.msg}`);
       }
       if (!result) { result = stopped.current ? "cancelled" : "needs_attention"; error = stopped.current ? "Stopped." : "I ran out of steps. Check the EMR before trying again."; }
     } catch (e) { result = "failed"; error = errMsg(e); }
     if (error) push(result === "cancelled" ? "info" : "error", error);
+    if (trail.length >= 2 && (result === "verified" || (!jb && result === "done"))) setSaveable({ steps: trail, url });
     if (jb) {
       await sending.current;
       const status = ["verified", "needs_attention", "failed", "cancelled"].includes(result) ? result : "needs_attention";
@@ -96,7 +107,7 @@ export function useDesktopAgent() {
       if (status === "verified") push("ok", `${jb.client.first_name} ${jb.client.last_name}: entered, signed and verified`);
     }
     return start;
-  }, [api, push, report]);
+  }, [api, push, report, setAsk]);
 
   const run = useCallback(async (fn) => {
     if (working.current) return;
@@ -104,7 +115,7 @@ export function useDesktopAgent() {
     let again = false;
     try { again = await fn(); } finally { working.current = false; current.current = null; setBusy(false); setJob(null); setAsk(null); }
     if (again) tickRef.current?.();
-  }, []);
+  }, [setAsk]);
 
   const tick = useCallback(() => run(async () => {
     const { data } = await api.post("/desktop/claim").catch(() => ({ data: {} }));
@@ -113,6 +124,7 @@ export function useDesktopAgent() {
     const jb = data.job;
     if (!jb) return false;
     current.current = jb.id;
+    bridge().workspace(true);
     setJob(jb); setBusy(true);
     const who = `${jb.client.first_name} ${jb.client.last_name}`;
     push("info", `Entering the note for ${who}`);
@@ -126,8 +138,31 @@ export function useDesktopAgent() {
   tickRef.current = tick;
   useEffect(() => { tick(); const t = setInterval(tick, 4000); return () => clearInterval(t); }, [tick]);
 
+  const built = (data, how) => push("skill", `Saved a draft skill: ${data.name}`, { id: data.id, steps: data.steps, how });
+  const saveRun = async () => {
+    const run = saveable;
+    setSaveable(null); setBusy(true);
+    try { built((await api.post("/desktop/skills/build", { source: "chat", steps: run.steps, url: run.url })).data, "from this run"); }
+    catch (e) { push("error", errMsg(e)); setSaveable(run); } finally { setBusy(false); }
+  };
+  const watch = async () => {
+    if (working.current) return;
+    working.current = true;
+    explain.current = [];
+    try { await bridge().watch(true); setWatching({ count: 0 }); setSaveable(null); push("info", "Watching. Do the task in your EMR; type here to explain a step. Press Stop when you're done."); }
+    catch (e) { working.current = false; push("error", errMsg(e)); }
+  };
+  const stopWatch = async () => {
+    setWatching(null); setBusy(true);
+    try {
+      const { events, url } = await bridge().watch(false);
+      built((await api.post("/desktop/skills/build", { source: "watch", events, explain: explain.current, url })).data, "from watching you");
+    } catch (e) { push("error", errMsg(e)); } finally { working.current = false; setBusy(false); }
+  };
+
   const send = (text) => {
     const q = text.trim();
+    if (q && watching) { explain.current.push({ t: Date.now(), text: q }); push("worker", q); return true; }
     if (!q || working.current) return false;
     push("worker", q);
     setBusy(true);
@@ -136,5 +171,5 @@ export function useDesktopAgent() {
   };
   const test = async () => { try { await api.post("/desktop/test"); tick(); } catch (e) { push("error", errMsg(e)); } };
 
-  return { items, busy, job, waiting, ask, reply, stop, send, test };
+  return { items, busy, job, waiting, ask, reply, stop, send, test, watching, watch, stopWatch, saveable, saveRun };
 }

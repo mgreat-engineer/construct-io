@@ -151,7 +151,7 @@ async def portal(body: dict, m: dict = Depends(current_member)):
         raise HTTPException(404, "No billing account yet")
     cfg = await ensure_portal()
     s = await run_in_threadpool(lambda: stripe.billing_portal.Session.create(customer=m["stripe_customer_id"], configuration=cfg,
-                                                                             return_url=f"{body.get('origin_url', '')}/workspace?tab=billing&sync=1"))
+                                                                             return_url=f"{body.get('origin_url', '')}/settings?tab=billing&sync=1"))
     return {"url": s.url}
 
 

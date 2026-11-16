@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import os
 import hashlib
@@ -10,8 +11,8 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import automation as A
-from core import db, now, new_id, pro, require_role, get_object, audit, llm_json, logger, is_demo, decrypt
-from browser import site_of, login_url_of
+from core import DEMO_EMR_KEY, db, now, new_id, pro, require_role, get_object, audit, llm_json, logger, is_demo, decrypt
+from browser import site_of, login_url_of, target_of
 
 router = APIRouter(prefix="/api/desktop")
 OPEN = ["queued", "running", "needs_input", "paused"]
@@ -297,6 +298,8 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         prompt = (f"Goal: enter the approved {n['type_label']} for client {c['first_name']} {c['last_name']}, service date {n['service_date']} "
                   f"{n.get('start_time', '')}-{n.get('end_time', '')}, save it, sign it with the saved signature, and finish when it shows as signed.\n"
                   f"The EMR sign-in address is {ctx['emr']['login_url']}\n{tips}"
+                  + (("Taught steps for this EMR. Follow them in order; each says what to click, where it is on screen and why:\n"
+                      + "\n".join(guide_line(i, g) for i, g in enumerate(job["guide"], 1)) + "\n") if job.get("guide") else "") +
                   f"Progress: chart_open={bool(flags.get('client_ok'))}, note_text_entered={bool(flags.get('filled'))}, saved={saved}, signed={signed}\n{acts}")
         system = JOB_SYS
     else:
@@ -383,7 +386,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
                 return no("no note is being entered; use send_note")
             if "{{" not in raw and len(raw) > 60:
                 return no("never write note text yourself")
-            act = {"action": "type", "value": A.render(raw, ctx) if job else raw, "exact": "note.text" in raw}
+            act = {"action": "type", "value": A.render(raw, ctx) if job else raw, "raw": raw, "exact": "note.text" in raw}
             if act["exact"]:
                 c = ctx["client"]
                 act["ask"] = (f"Type the approved note into the chart open on screen? Check it is {c['first_name']} {c['last_name']}, "
@@ -421,6 +424,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         if "{{" not in raw and len(raw) > 60:
             return no("never write note text yourself")
         act["value"] = A.render(raw, ctx) if job else raw
+        act["raw"] = raw
         act["exact"] = "note.text" in raw
     if a == "upload_signature":
         if not job:
@@ -431,3 +435,180 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
             sig, _ = await run_in_threadpool(get_object, owner["signature_path"])
         act["signature"] = base64.b64encode(sig).decode()
     return go(act)
+
+
+# ---------------- teaching: "Watch me" recordings and successful chat runs become draft skills ----------------
+def guide_line(i: int, g: dict) -> str:
+    w = g.get("where") or {}
+    place = f" ({w.get('at', '')}{', page ' + w['page'][:40] if w.get('page') else ''})" if w else ""
+    return (f"{i}. {g.get('action')} {g.get('target') or ''}{place}" + (f" value {g['value']}" if g.get("value") else "")
+            + (f" because {g['why']}" if g.get("why") else "") + (f" [{g['mark']}]" if g.get("mark") else ""))
+
+
+def spot(e: dict) -> dict:
+    px, py = e.get("px"), e.get("py")
+    if not isinstance(px, (int, float)) or not isinstance(py, (int, float)):
+        return {"page": str(e.get("page") or "")[:80]}
+    at = f"{'top' if py < 33 else 'middle' if py < 67 else 'bottom'} {'left' if px < 33 else 'centre' if px < 67 else 'right'}"
+    return {"page": str(e.get("page") or "")[:80], "x": round(px), "y": round(py), "at": at}
+
+
+def steps_of(events: list[dict]) -> list[dict]:
+    steps = [{"action": "goto", "value": "{{emr.login_url}}", "note": "Open the EMR"}]
+    for e in events[:200]:
+        d, last, k = e.get("d") or {}, steps[-1], e.get("k")
+        tgt = target_of(d) if d.get("tag") else ""
+        base = {"where": spot(e), "t": e.get("t")}
+        if k == "see":
+            steps.append({"action": "see_click", "target": "", "shot": e.get("shot"), "cx": e.get("cx"), "cy": e.get("cy"), **base})
+        elif k in ("type", "key"):
+            steps.append({"action": f"see_{k}", "value": str(e.get("v") or "")[:3000], "t": e.get("t")})
+        elif k == "click":
+            if d.get("tag") == "select" or (d.get("tag") in ("input", "textarea") and d.get("type") not in ("checkbox", "submit", "button")):
+                continue
+            if last["action"] == "login" and d.get("type") in ("submit", "button") or not tgt:
+                continue
+            act = "check" if d.get("type") == "checkbox" else "click"
+            steps.append({"action": act, "target": tgt, **base})
+        elif k == "input":
+            if d.get("type") == "password":
+                if last["action"] == "fill":
+                    steps.pop()
+                if steps[-1]["action"] != "login":
+                    steps.append({"action": "login", "note": "Log in with the saved EMR login", "t": e.get("t")})
+            elif d.get("type") == "file":
+                steps.append({"action": "upload_signature", "target": tgt, **base})
+            elif d.get("type") in ("checkbox", "radio") or not tgt:
+                continue
+            elif d.get("tag") == "select":
+                steps.append({"action": "select", "target": tgt, "value": e.get("v", ""), **base})
+            elif last["action"] == "fill" and last.get("target") == tgt:
+                last["value"] = e.get("v", "")
+            else:
+                steps.append({"action": "fill", "target": tgt, "value": e.get("v", ""), **base})
+    return steps
+
+
+def steps_of_run(trail: list[dict]) -> list[dict]:
+    steps = []
+    for a in trail[:120]:
+        act, say = a.get("action"), str(a.get("say") or "")[:140]
+        size = a.get("size") or [0, 0]
+        e = {"page": a.get("page"), "px": 100 * a["x"] / size[0], "py": 100 * a["y"] / size[1]} if a.get("x") is not None and size[0] and size[1] else {"page": a.get("page")}
+        base = {"note": say, "why": say, "where": spot(e)}
+        if act == "goto":
+            steps.append({"action": "goto", "value": "{{emr.login_url}}" if not steps else str(a.get("value") or ""), "note": say or "Open the EMR"})
+        elif act == "login":
+            steps.append({"action": "login", "note": "Log in with the saved EMR login"})
+        elif act == "find_client":
+            steps += [{"action": "find_client", "note": "Match name, date of birth and EMR ID number"}, {"action": "check_duplicate", "note": "Make sure this note isn't already there"}]
+        elif act in ("click", "fill", "select", "check", "upload_signature"):
+            steps.append({"action": act, "target": str(a.get("name") or "")[:60], "value": str(a.get("raw") or a.get("value") or "")[:3000], **base})
+        elif act == "click_at":
+            steps.append({"action": "see_click", "target": str(a.get("name") or "")[:60], **base})
+        elif act in ("type", "key"):
+            steps.append({"action": f"see_{act}", "value": str(a.get("raw") or a.get("value") or "")[:3000], **base})
+    if steps and steps[0]["action"] != "goto":
+        steps.insert(0, {"action": "goto", "value": "{{emr.login_url}}", "note": "Open the EMR"})
+    return steps
+
+
+TEACH_SYS = (
+    "You turn a recording of a behavioral health worker entering a note in their EMR into a reusable skill. You get the recorded steps in order "
+    "(what was clicked or entered, on which page and where on screen) mixed with things the worker said to explain what they were doing.\n"
+    "For every step return:\n"
+    "- note: a short plain description of the step (max 8 words).\n"
+    "- why: one short sentence on why this step is needed. Use the worker's own explanation when they gave one; otherwise work it out.\n"
+    "- value: the worker typed EXAMPLE values. Replace them with the template that stands for the same thing so the real note's values are used later: "
+    "{{client.first_name}}, {{client.last_name}}, {{note.service_date}} (YYYY-MM-DD), {{note.service_date_us}} (MM/DD/YYYY), {{note.start_time}}, "
+    "{{note.end_time}} (HH:MM), {{note.type_label}}, {{note.text}} (the note narrative). The kind of note chosen from a list (progress note, monthly summary) is {{note.type_label}}. "
+    "Keep a value that is already a template. Keep other short fixed choices (a location code, a program). If a value looks like a password or a sign-in code, return an empty string.\n"
+    "- role: \"open_client\" for the one step that picks a specific client from a list or search result, otherwise null.\n"
+    "- mark: \"entered\" for the one step that saves or submits the note, \"signed\" for the one step that applies the signature, otherwise null.\n"
+    "- drop: true for an accidental or repeated step that should be left out.\n"
+    "Never put a client's name or other client details in note, why or name.\n"
+    'Return {"name": "short skill name with the EMR name", "steps": [{"i": number, "note": "...", "why": "...", "value": "...", "role": null, "mark": null, "drop": false}]}.'
+)
+
+
+class BuildIn(BaseModel):
+    source: str = "watch"
+    events: list[dict] = []
+    steps: list[dict] = []
+    explain: list[dict] = []
+    url: str = ""
+
+
+async def emr_key_for(m: dict, url: str) -> str:
+    from routes_account import emr_key_of
+    if is_demo(url):
+        return DEMO_EMR_KEY
+    here = site(url) if url.startswith("http") else ""
+    ag = next((a for a in await db.agencies.find({"user_id": m["user_id"]}).to_list(20) if here and a.get("emr_url") and site(a["emr_url"]) == here), None)
+    if ag:
+        return emr_key_of(ag)
+    if m["role"] != "admin":
+        raise HTTPException(422, "Open your agency's EMR in the workspace first. Skills can only be taught for your own EMR.")
+    return urlparse(url).netloc or "unknown"
+
+
+async def name_click(st: dict):
+    if not st.get("shot"):
+        st["target"] = f"control at the {st['where'].get('at', 'screen')}"
+        return
+    try:
+        out = await vision_json("You name controls in pictures of an EMR screen.",
+                                f"The worker clicked at pixel ({st.get('cx')}, {st.get('cy')}) of this picture. "
+                                'Return {"label": "the visible text of the control they clicked, or a 3 to 5 word description if it has no text"}.', st["shot"])
+        st["target"] = str(out.get("label") or "")[:60] or f"control at the {st['where'].get('at', 'screen')}"
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("naming a click failed")
+        st["target"] = f"control at the {st['where'].get('at', 'screen')}"
+
+
+@router.post("/skills/build")
+async def build_skill(body: BuildIn, m: dict = Depends(pro)):
+    """A Watch me recording or a successful chat run becomes a draft skill: what was clicked, where it is and why."""
+    key = await emr_key_for(m, body.url)
+    steps = steps_of(body.events) if body.source == "watch" else steps_of_run(body.steps)
+    if len(steps) < 2:
+        raise HTTPException(422, "Nothing was recorded. Click through the task in your EMR while Watch me is on.")
+    await asyncio.gather(*[name_click(s) for s in steps if s["action"] == "see_click" and not s.get("target")])
+    line = [(s.get("t") or 0, {"i": i, "action": s["action"], "target": s.get("target", ""), "value": s.get("value", ""),
+                               "page": (s.get("where") or {}).get("page", ""), "at": (s.get("where") or {}).get("at", "")}) for i, s in enumerate(steps)]
+    line += [(float(x.get("t") or 0), {"worker_said": str(x.get("text") or "")[:400]}) for x in body.explain[:40]]
+    if body.source == "watch":
+        line.sort(key=lambda x: x[0])
+    try:
+        out = await llm_json(TEACH_SYS, json.dumps([x[1] for x in line]))
+        tips = {int(x["i"]): x for x in out.get("steps", []) if isinstance(x, dict) and str(x.get("i", "")).lstrip("-").isdigit()}
+    except Exception:
+        logger.exception("teach pass failed")
+        raise HTTPException(502, "Couldn't turn that into a skill just now. Try again.")
+    final = []
+    for i, s in enumerate(steps):
+        t = tips.get(i, {})
+        if t.get("drop"):
+            continue
+        st = {k: v for k, v in s.items() if k in ("action", "target", "value", "note", "why", "where")}
+        st["note"] = str(t.get("note") or st.get("note") or f"{st['action']} {st.get('target', '')}").strip()[:120]
+        if t.get("why"):
+            st["why"] = str(t["why"])[:240]
+        if st["action"] in ("fill", "select", "see_type"):
+            v = str(t.get("value") if t.get("value") is not None else st.get("value") or "")
+            st["value"] = v if "{{" in v or len(v) <= 60 else ""
+        if t.get("mark") in ("entered", "signed"):
+            st["mark"] = t["mark"]
+        if t.get("role") == "open_client" and st["action"] == "click":
+            final += [{"action": "find_client", "note": "Match name, date of birth and EMR ID number", "why": st.get("why", "")},
+                      {"action": "check_duplicate", "note": "Make sure this note isn't already there"}]
+            continue
+        final.append(st)
+    sk = {"id": new_id(), "owner": "admin" if m["role"] == "admin" else m["user_id"], "name": str(out.get("name") or "Taught skill")[:80], "kind": "entry",
+          "emr_key": key, "description": "Taught with Watch me" if body.source == "watch" else "Saved from a chat run", "steps": final, "instructions": "",
+          "program": None, "version": 1, "status": "draft", "last_test_passed": False, "test_runs": [], "versions": [], "published_snapshot": None, "created_at": now()}
+    await db.skills.insert_one(dict(sk))
+    await audit(m["user_id"], "skill.teach", sk["id"], {"source": body.source, "steps": len(final)})
+    return {"id": sk["id"], "name": sk["name"], "steps": final}

@@ -10,8 +10,8 @@
   #nav { height: 45px; background: #fff; border-top: 1px solid #dcdfe4; }
   button { height: 30px; min-width: 30px; border: 0; border-radius: 8px; background: transparent; font-size: 16px; cursor: pointer; color: #333; }
   button:hover { background: #e3e6ea; }
-  #exit { font-size: 12px; padding: 0 12px; border: 1px solid #d3d7dd; }
-  #exit:hover { background: #fde8e8; border-color: #e5a3a3; color: #9b1c1c; }
+  #close { font-size: 12px; padding: 0 12px; border: 1px solid #d3d7dd; }
+  #close:hover { background: #fde8e8; border-color: #e5a3a3; color: #9b1c1c; }
   input { flex: 1; height: 30px; border: 1px solid #d3d7dd; border-radius: 15px; padding: 0 14px; font: inherit; outline: none; background: #f4f5f7; }
   input:focus { border-color: #2563eb; background: #fff; }
   .tab { display: flex; align-items: center; gap: 4px; height: 28px; max-width: 200px; min-width: 60px; padding: 0 4px 0 12px; border-radius: 8px 8px 0 0; font-size: 12px; color: #555; cursor: pointer; }
@@ -28,12 +28,12 @@
     <button id="back" title="Back">&#8592;</button>
     <button id="reload" title="Reload">&#8635;</button>
     <input id="url" placeholder="Your EMR address" spellcheck="false">
-    <button id="exit" title="Close notaBH">&#10005; Exit</button>
+    <button id="close" title="Close the workspace and go back to notaBH">&#10005; Close</button>
   </div>
 <script>
   const url = document.getElementById('url'), tabs = document.getElementById('tabs');
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-  ['panel', 'back', 'reload', 'exit'].forEach((id) => { document.getElementById(id).onclick = () => window.bar.send(id); });
+  ['panel', 'back', 'reload', 'close'].forEach((id) => { document.getElementById(id).onclick = () => window.bar.send(id); });
   url.onkeydown = (e) => { if (e.key === 'Enter' && url.value.trim()) window.bar.send('go', url.value.trim()); };
   window.bar.onState((s) => {
     if (document.activeElement !== url) url.value = s.url === 'about:blank' ? '' : s.url;
@@ -47,6 +47,7 @@
       el.append(mk('span', '', t.title), x);
       return el;
     }));
+    if (s.full) return;
     const plus = mk('button', '', '+');
     plus.id = 'plus'; plus.title = 'New tab';
     plus.onclick = () => window.bar.send('new-tab');

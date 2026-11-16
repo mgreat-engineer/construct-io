@@ -1,7 +1,7 @@
 {
   "name": "notabh-desktop",
   "productName": "notaBH",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "notaBH Desktop: enters approved notes in your EMR on your own computer",
   "author": "notaBH",
   "main": "main.js",
@@ -16,7 +16,7 @@
   "build": {
     "appId": "com.notabh.desktop",
     "productName": "notaBH",
-    "files": ["main.js", "executor.js", "pagelib.js", "preload.js", "toolbar.html", "toolbar-preload.js"],
+    "files": ["main.js", "executor.js", "pagelib.js", "preload.js", "recorder.js", "toolbar.html", "grip.html", "toolbar-preload.js"],
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "artifactName": "notaBH-Setup.${ext}" },
     "nsis": { "oneClick": true, "perMachine": false },
     "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }], "artifactName": "notaBH.${ext}", "identity": "-", "category": "public.app-category.medical" }

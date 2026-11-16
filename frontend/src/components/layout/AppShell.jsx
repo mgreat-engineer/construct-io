@@ -1,7 +1,7 @@
-import { NavLink, Link, useLocation } from "react-router-dom";
+import { NavLink, Link, useLocation, useNavigate } from "react-router-dom";
 import { UserButton } from "@clerk/react";
 import { useState } from "react";
-import { Home, Users, CalendarDays, FileText, Briefcase, PenLine, MonitorPlay, Sparkles, Shield, Moon, Sun, PanelLeftClose, PanelLeft } from "lucide-react";
+import { Home, Users, CalendarDays, FileText, Briefcase, PenLine, Settings, Sparkles, Shield, Moon, Sun, PanelLeftClose, PanelLeft } from "lucide-react";
 import { useMe } from "@/lib/me";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,6 @@ const MAIN = [
   { to: "/clients", label: "Clients", icon: Users },
   { to: "/schedule", label: "Schedule", icon: CalendarDays },
   { to: "/notes", label: "Notes", icon: FileText },
-  { to: "/workspace", label: "Workspace", icon: Briefcase },
 ];
 
 export const ThemeToggle = ({ className }) => {
@@ -45,13 +44,17 @@ export default function AppShell({ children }) {
   const { me } = useMe();
   const [collapsed, setCollapsed] = useState(false);
   const loc = useLocation();
+  const navigate = useNavigate();
+  // The workspace (assistant + EMR browser) lives in the desktop app and opens only to submit notes.
+  const openWorkspace = () => (window.notabhDesktop ? window.notabhDesktop.workspace(true) : navigate("/desktop"));
   const extra = [
-    ...(me?.is_pro ? [{ to: "/browser", label: "Cloud Browser", icon: MonitorPlay }, { to: "/skills", label: "Skills", icon: Sparkles }] : []),
+    ...(me?.is_pro ? [{ to: "/skills", label: "Skills", icon: Sparkles }] : []),
+    { to: "/settings", label: "Settings", icon: Settings },
     ...(me?.role === "admin" ? [{ to: "/admin", label: "Admin", icon: Shield }] : []),
   ];
   return (
     <div className="min-h-screen flex">
-      <aside className={cn("hidden lg:flex flex-col border-r bg-card/60 sticky top-0 h-screen transition-[width] duration-200", collapsed ? "w-[72px]" : "w-60")} data-testid="desktop-sidebar">
+      <aside className={cn("flex shrink-0 flex-col border-r bg-card/60 sticky top-0 h-screen transition-[width] duration-200", collapsed ? "w-[72px]" : "w-60")} data-testid="desktop-sidebar">
         <div className="flex items-center justify-between px-4 h-16">
           {!collapsed && <Link to="/" className="text-lg font-semibold tracking-tight" data-testid="brand-link">notaBH<span className="text-primary">.</span></Link>}
           <button onClick={() => setCollapsed(!collapsed)} className="p-2 rounded-lg hover:bg-secondary text-muted-foreground" data-testid="sidebar-collapse-btn">
@@ -64,7 +67,11 @@ export default function AppShell({ children }) {
           </Link>
         </div>
         <nav className="flex-1 px-3 py-4 space-y-1">
-          {[...MAIN, ...extra].map((i) => <SideLink key={i.to} item={i} collapsed={collapsed} />)}
+          {MAIN.map((i) => <SideLink key={i.to} item={i} collapsed={collapsed} />)}
+          <button onClick={openWorkspace} data-testid="sidebar-link-workspace" className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
+            <Briefcase className="h-[18px] w-[18px] shrink-0" />{!collapsed && <span>Workspace</span>}
+          </button>
+          {extra.map((i) => <SideLink key={i.to} item={i} collapsed={collapsed} />)}
         </nav>
         <div className={cn("flex items-center gap-2 p-4 border-t", collapsed && "flex-col")}>
           <UserButton />
@@ -74,37 +81,8 @@ export default function AppShell({ children }) {
       </aside>
 
       <div className="flex-1 min-w-0">
-        <header className="lg:hidden flex items-center justify-between px-4 h-14 border-b bg-card/80 backdrop-blur sticky top-0 z-30">
-          <Link to="/" className="text-lg font-semibold tracking-tight">notaBH<span className="text-primary">.</span></Link>
-          <div className="flex items-center gap-1">
-            {extra.map((i) => (
-              <Link key={i.to} to={i.to} className="p-2 rounded-lg text-muted-foreground hover:bg-secondary" data-testid={`mobile-top-link-${i.label.toLowerCase().replace(/\s/g, "-")}`}><i.icon className="h-4 w-4" /></Link>
-            ))}
-            <ThemeToggle />
-            <UserButton />
-          </div>
-        </header>
-        <main key={loc.pathname} className={cn(loc.pathname === "/browser" ? "max-w-none" : "max-w-6xl", "mx-auto px-4 sm:px-6 lg:px-10 py-6 lg:py-10 pb-nav", loc.pathname !== "/browser" && "fade-up")}>{children}</main>
+        <main key={loc.pathname} className={cn(loc.pathname === "/browser" ? "max-w-none" : "max-w-6xl", "mx-auto px-6 lg:px-10 py-8 lg:py-10", loc.pathname !== "/browser" && "fade-up")}>{children}</main>
       </div>
-
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/90 dark:bg-[#161920]/90 backdrop-blur-md border-t pb-[env(safe-area-inset-bottom)]" data-testid="mobile-bottom-nav">
-        <div className="flex items-end h-16 px-1">
-          {MAIN.slice(0, 2).map((i) => <BottomLink key={i.to} item={i} />)}
-          <div className="flex justify-center px-1">
-            <Link to="/write" data-testid="mobile-write-note-btn" aria-label="Write a note" className="-mt-5 flex items-center justify-center rounded-full bg-primary text-primary-foreground h-14 w-14 shadow-lg shadow-indigo-500/30">
-              <PenLine className="h-5 w-5" />
-            </Link>
-          </div>
-          {MAIN.slice(2).map((i) => <BottomLink key={i.to} item={i} />)}
-        </div>
-      </nav>
     </div>
   );
 }
-
-const BottomLink = ({ item }) => (
-  <NavLink to={item.to} end={item.end} data-testid={`bottom-nav-${item.label.toLowerCase()}`}
-    className={({ isActive }) => cn("flex-1 flex flex-col items-center justify-center gap-1 h-16 text-[10.5px]", isActive ? "text-primary" : "text-muted-foreground")}>
-    <item.icon className="h-5 w-5" />{item.label}
-  </NavLink>
-);

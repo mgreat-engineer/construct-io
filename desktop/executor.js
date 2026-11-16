@@ -305,7 +305,7 @@ Runner.prototype.act = async function act(a) {
       await this.clickAt(pt, a.double ? 2 : 1);
       await this.settle();
       await sleep(700);
-      return { ok: true, msg: `clicked (${norm(a.name)}) at ${pt.x},${pt.y}` };
+      return { ok: true, x: pt.x, y: pt.y, msg: `clicked (${norm(a.name)}) at ${pt.x},${pt.y}` };
     }
     if (a.action === 'type') {
       await this.typeText(a.value || '');
@@ -336,7 +336,7 @@ Runner.prototype.act = async function act(a) {
       await this.clickAt(pt);
       const got = await this.js(`__nb.set(${JSON.stringify(a.value || '')})`);
       if (a.exact && norm(got) !== norm(a.value)) throw new StepError('needs_attention', "Entered text didn't match the approved note. Nothing was submitted.");
-      if (a.exact) return { ok: true, flags: ['filled'], msg: 'ok (note text entered and checked)' };
+      if (a.exact) return { ok: true, x: pt.x, y: pt.y, flags: ['filled'], msg: 'ok (note text entered and checked)' };
     } else if (a.action === 'select') {
       if (pt.tag !== 'SELECT') return { ok: false, msg: 'refused: not a list' };
       await this.moveTo(pt);
@@ -349,7 +349,7 @@ Runner.prototype.act = async function act(a) {
       await this.moveTo(pt);
       await this.uploadEl();
     } else return { ok: false, msg: 'refused: unknown action' };
-    return { ok: true, msg: `ok (${norm(a.name)})` };
+    return { ok: true, x: pt.x, y: pt.y, msg: `ok (${norm(a.name)})` };
   } catch (e) {
     if (e instanceof Stop) return { ok: true, verified: true, msg: 'This note is already in the EMR and signed' };
     if (e instanceof StepError) return { ok: false, fatal: e.kind, msg: e.message };

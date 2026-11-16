@@ -56,7 +56,8 @@ SEED_SKILLS = [
      "instructions": "Headings on their own lines: Services Provided, Goal Progress, Barriers, Strengths, Recommendations / Plan. "
                      "Under Goal Progress, write one short paragraph per IRP goal using evidence from the month's notes. 250-380 words."},
 ]
-ACTIONS = {"goto", "login", "fill", "click", "select", "check", "upload_signature", "wait_text", "find_client", "check_duplicate", "verify_field", "verify_saved"}
+ACTIONS = {"goto", "login", "fill", "click", "select", "check", "upload_signature", "wait_text", "find_client", "check_duplicate", "verify_field", "verify_saved",
+           "see_click", "see_type", "see_key"}
 STEP_SCHEMA = ('Each step: {"action": one of goto|login|fill|click|select|check|upload_signature|wait_text|find_client|check_duplicate|verify_field|verify_saved, '
                '"target": visible label/button/link text (or CSS selector starting with #), "value": text or template, "note": short plain description, '
                '"mark": optional entered|signed, "uncertain": true for confirmations after saving}. Templates: {{emr.login_url}} {{client.first_name}} '
@@ -582,9 +583,13 @@ async def enqueue_note(n, a, m):
     if not a.get("emr_connected"):
         return "not_connected"
     sk, steps, ver = await resolve_skill(m["user_id"], emr_key_of(a))
-    await db.jobs.insert_one({"id": new_id(), "user_id": m["user_id"], "agency_id": a["id"], "note_id": n["id"], "note_version": n.get("approved_version"),
+    # Skills taught on picture screens (ICANotes Classic) are a guide the desktop agent follows by sight.
+    guide = steps if any(str(s.get("action", "")).startswith("see_") for s in steps or []) else None
+    if guide:
+        steps = []
+    await db.jobs.insert_one({"guide": guide,"id": new_id(), "user_id": m["user_id"], "agency_id": a["id"], "note_id": n["id"], "note_version": n.get("approved_version"),
                               "client_id": n["client_id"], "kind": n["kind"], "skill_id": sk and sk["id"], "skill_version": ver, "steps": steps or [],
-                              "mode": "skill" if sk else "agent", "status": "queued", "steps_log": [], "created_at": now()})
+                              "mode": "skill" if sk and not guide else "agent", "status": "queued", "steps_log": [], "created_at": now()})
     return "queued"
 
 

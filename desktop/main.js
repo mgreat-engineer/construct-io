@@ -1,34 +1,51 @@
 const { app, BaseWindow, WebContentsView, ipcMain, shell } = require('electron');
 const path = require('path');
 const { Runner, observe, agentJob } = require('./executor.js');
+const REC = require('./recorder.js');
 
 const APP_URL = (process.env.NOTABH_URL || 'https://notabh.com').replace(/\/$/, '');
-const PANEL_W = 420;
 const BAR_H = 80;
+const GRIP_W = 6;
+const MAX_TABS = 3;
 const EMR_PREFS = { partition: 'persist:emr', contextIsolation: true, sandbox: true };
-let win, panel, bar, cur = null, collapsed = false, runner = null, agent = null, resume = null;
+// Two parts: the notaBH app (full window) and the workspace (assistant panel + EMR browser), opened only to submit notes.
+let win, appView, panel, bar, grip, cur = null, working = false, collapsed = false, ratio = 0.25, runner = null, agent = null, resume = null, rec = null;
 const tabs = [];
 const emr = { get webContents() { return cur.webContents; } };
 
 const fromApp = (e) => { try { return new URL(e.senderFrame.url).origin === APP_URL; } catch { return false; } };
 const alive = () => win && !win.isDestroyed();
+const toPanel = (ev) => { if (alive() && !panel.webContents.isDestroyed()) panel.webContents.send('job-event', ev); };
 function tellBar() {
   if (!alive() || bar.webContents.isDestroyed()) return;
-  bar.webContents.send('state', { url: cur.webContents.getURL(), collapsed, tabs: tabs.map((t) => ({ title: t.webContents.getTitle() || 'New tab', active: t === cur })) });
+  bar.webContents.send('state', { url: cur.webContents.getURL(), collapsed, full: tabs.length >= MAX_TABS, tabs: tabs.map((t) => ({ title: t.webContents.getTitle() || 'New tab', active: t === cur })) });
 }
 
 function layout() {
   const { width, height } = win.getContentBounds();
-  const pw = collapsed ? 0 : PANEL_W;
-  panel.setVisible(!collapsed);
+  appView.setVisible(!working);
+  [panel, bar, grip].forEach((v) => v.setVisible(working));
+  tabs.forEach((t) => t.setVisible(working && t === cur));
+  appView.setBounds({ x: 0, y: 0, width, height });
+  const pw = collapsed ? 0 : Math.round(Math.min(Math.max(ratio * width, 300), width - 520));
+  const x = collapsed ? 0 : pw + GRIP_W;
+  panel.setVisible(working && !collapsed);
+  grip.setVisible(working && !collapsed);
   panel.setBounds({ x: 0, y: 0, width: pw, height });
-  bar.setBounds({ x: pw, y: 0, width: Math.max(0, width - pw), height: BAR_H });
-  cur.setBounds({ x: pw, y: BAR_H, width: Math.max(0, width - pw), height: Math.max(0, height - BAR_H) });
+  grip.setBounds({ x: pw, y: 0, width: GRIP_W, height });
+  bar.setBounds({ x, y: 0, width: Math.max(0, width - x), height: BAR_H });
+  cur.setBounds({ x, y: BAR_H, width: Math.max(0, width - x), height: Math.max(0, height - BAR_H) });
+}
+
+function workspace(open) {
+  working = !!open;
+  if (working && !panel.webContents.getURL().startsWith(`${APP_URL}/desktop`)) panel.webContents.loadURL(`${APP_URL}/desktop`);
+  layout();
+  tellBar();
 }
 
 function select(v) {
   cur = v;
-  tabs.forEach((t) => t.setVisible(t === v));
   layout();
   tellBar();
 }
@@ -44,37 +61,101 @@ function closeTab(v) {
   else tellBar();
 }
 
-// Every EMR page, including windows the EMR opens itself (ICANotes Classic charts), is a tab inside notaBH.
+// ---- Watch me: every click and entry the worker makes in the EMR is noted (what, where on screen, which page) ----
+async function recAttach(v) {
+  const d = v.webContents.debugger;
+  try {
+    if (!d.isAttached()) d.attach('1.3');
+    await d.sendCommand('Runtime.enable');
+    await d.sendCommand('Runtime.addBinding', { name: '__nbRec' });
+    await d.sendCommand('Page.enable');
+    v.recScript = (await d.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: REC })).identifier;
+    await v.webContents.executeJavaScript(`window.__nbRecOff = false; ${REC}`, true);
+  } catch { /* the page is navigating; the script is added on the next load */ }
+}
+
+async function recDetach(v) {
+  const d = v.webContents.debugger;
+  try {
+    if (v.recScript) await d.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: v.recScript });
+    v.recScript = null;
+    await v.webContents.executeJavaScript('window.__nbRecOff = true', true);
+  } catch { /* tab is gone */ }
+}
+
+async function snap(v) {
+  const wc = v.webContents;
+  const [w, h] = await wc.executeJavaScript('[innerWidth, innerHeight]', true);
+  const img = (await wc.capturePage()).resize({ width: w, height: h });
+  return { img, w, h };
+}
+
+async function onRec(v, ev) {
+  if (!rec || rec.events.length >= 200) return;
+  ev.t = Date.now();
+  const last = rec.events[rec.events.length - 1];
+  if (ev.k === 'char') {
+    if (last && last.k === 'type' && ev.t - last.t < 15000) { last.v += ev.v; last.t = ev.t; return; }
+    ev = { ...ev, k: 'type' };
+  }
+  rec.events.push(ev);
+  toPanel({ id: 'rec', count: rec.events.length });
+  if (ev.k === 'see' && rec.shots < 30) {
+    rec.shots += 1;
+    try {
+      // The picture taken just before the click shows the control as the worker saw it.
+      const f = rec.frame && rec.frame.v === v && ev.t - rec.frame.t < 4000 ? rec.frame.s : await snap(v);
+      const box = { x: Math.max(0, Math.min(f.w - 640, ev.x - 320)), y: Math.max(0, Math.min(f.h - 420, ev.y - 210)), width: Math.min(640, f.w), height: Math.min(420, f.h) };
+      Object.assign(ev, { shot: f.img.crop(box).toJPEG(60).toString('base64'), cx: ev.x - box.x, cy: ev.y - box.y });
+    } catch { /* no picture for this click */ }
+  }
+}
+
 function newTab(options) {
   const v = new WebContentsView(options && options.webContents ? { webContents: options.webContents } : { webPreferences: EMR_PREFS });
   const w = v.webContents;
-  w.setWindowOpenHandler(() => ({ action: 'allow', createWindow: (o) => newTab(o).webContents }));
+  // Windows the EMR opens itself (ICANotes Classic charts) become tabs here, up to three.
+  w.setWindowOpenHandler(() => (tabs.length >= MAX_TABS ? { action: 'deny' } : { action: 'allow', createWindow: (o) => newTab(o).webContents }));
   ['did-navigate', 'did-navigate-in-page', 'page-title-updated'].forEach((ev) => w.on(ev, tellBar));
   w.on('destroyed', () => closeTab(v));
+  w.debugger.on('message', (_e, method, params) => {
+    if (method === 'Runtime.bindingCalled' && params.name === '__nbRec') { try { onRec(v, JSON.parse(params.payload)); } catch { /* not ours */ } }
+  });
   tabs.push(v);
   win.contentView.addChildView(v);
+  if (rec) recAttach(v);
   select(v);
   return v;
 }
 
 function create() {
   win = new BaseWindow({ width: 1480, height: 920, minWidth: 1100, minHeight: 640, title: 'notaBH', backgroundColor: '#ffffff' });
-  panel = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true } });
+  const prefs = (role) => ({ preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, additionalArguments: [`--nb-role=${role}`] });
+  appView = new WebContentsView({ webPreferences: prefs('app') });
+  panel = new WebContentsView({ webPreferences: prefs('panel') });
   bar = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'toolbar-preload.js'), contextIsolation: true, sandbox: true } });
-  [panel, bar].forEach((v) => win.contentView.addChildView(v));
+  grip = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'toolbar-preload.js'), contextIsolation: true, sandbox: true } });
+  [appView, panel, bar, grip].forEach((v) => win.contentView.addChildView(v));
   newTab().webContents.loadURL('about:blank');
   win.on('resize', layout);
   win.on('closed', () => app.quit());
 
+  appView.webContents.loadURL(APP_URL);
   panel.webContents.loadURL(`${APP_URL}/desktop`);
-  panel.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  [appView, panel].forEach((v) => v.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; }));
+  // Signing in happens in the app; the hidden assistant panel then loads so it can pick up approved notes.
+  appView.webContents.on('did-navigate-in-page', () => {
+    const at = panel.webContents.getURL();
+    if (!at.startsWith(`${APP_URL}/desktop`) && !/\/sign-(in|up)/.test(appView.webContents.getURL())) panel.webContents.loadURL(`${APP_URL}/desktop`);
+  });
   bar.webContents.loadFile(path.join(__dirname, 'toolbar.html'));
+  grip.webContents.loadFile(path.join(__dirname, 'grip.html'));
 }
 
 ipcMain.handle('run-job', async (e, job) => {
   if (!fromApp(e)) throw new Error('Not allowed');
-  if (runner) throw new Error('Already working on a note');
-  const emit = (ev) => { if (!panel.webContents.isDestroyed()) panel.webContents.send('job-event', { id: job.id, ...ev }); };
+  if (runner || agent || rec) throw new Error('Already working on a note');
+  const emit = (ev) => toPanel({ id: job.id, ...ev });
   runner = new Runner(emr.webContents, job, emit, { waitContinue: () => new Promise((r) => { resume = r; }) });
   try {
     return await runner.run();
@@ -86,9 +167,8 @@ ipcMain.handle('run-job', async (e, job) => {
 ipcMain.handle('observe', (e) => { if (!fromApp(e)) throw new Error('Not allowed'); return observe(emr.webContents); });
 ipcMain.handle('act', async (e, a) => {
   if (!fromApp(e)) throw new Error('Not allowed');
-  if (runner || agent) throw new Error('Already working');
-  const emit = (ev) => { if (!panel.webContents.isDestroyed()) panel.webContents.send('job-event', { id: 'agent', ...ev }); };
-  agent = new Runner(emr.webContents, agentJob(a), emit, { waitContinue: () => new Promise((r) => { resume = r; }) });
+  if (runner || agent || rec) throw new Error('Already working');
+  agent = new Runner(emr.webContents, agentJob(a), (ev) => toPanel({ id: 'agent', ...ev }), { waitContinue: () => new Promise((r) => { resume = r; }) });
   try {
     return await agent.act(a);
   } finally {
@@ -98,10 +178,40 @@ ipcMain.handle('act', async (e, a) => {
 });
 ipcMain.handle('continue-job', (e) => { if (fromApp(e) && resume) { resume(); resume = null; } });
 ipcMain.handle('cancel-job', (e) => { if (!fromApp(e)) return; [runner, agent].forEach((r) => { if (r) r.cancelled = true; }); if (resume) { resume(); resume = null; } });
-ipcMain.handle('open-emr', (e, url) => { if (fromApp(e) && /^https:\/\//.test(url)) return emr.webContents.loadURL(url).catch(() => {}); return null; });
+ipcMain.handle('open-emr', (e, url) => { if (fromApp(e) && /^https:\/\//.test(url)) { workspace(true); return emr.webContents.loadURL(url).catch(() => {}); } return null; });
+ipcMain.handle('workspace', (e, open) => { if (fromApp(e)) workspace(open); });
+ipcMain.handle('open-app', (e, to) => {
+  if (!fromApp(e) || typeof to !== 'string' || !to.startsWith('/')) return;
+  workspace(false);
+  appView.webContents.loadURL(APP_URL + to);
+});
+ipcMain.handle('watch', async (e, on) => {
+  if (!fromApp(e)) throw new Error('Not allowed');
+  if (on) {
+    if (runner || agent) throw new Error('Wait for the current note to finish');
+    rec = { events: [], shots: 0, frame: null };
+    rec.timer = setInterval(async () => {
+      if (!rec || !alive() || cur.webContents.isDestroyed()) return;
+      const v = cur;
+      try { const s = await snap(v); if (rec) rec.frame = { v, t: Date.now(), s }; } catch { /* page busy */ }
+    }, 900);
+    await Promise.all(tabs.map(recAttach));
+    return { title: emr.webContents.getTitle(), url: emr.webContents.getURL() };
+  }
+  if (!rec) return { events: [] };
+  const out = { events: rec.events, url: (rec.events.filter((x) => x.url).pop() || {}).url || emr.webContents.getURL() };
+  clearInterval(rec.timer);
+  rec = null;
+  await Promise.all(tabs.map(recDetach));
+  return out;
+});
 ipcMain.handle('version', () => app.getVersion());
 
 ipcMain.on('bar', (e, what, arg) => {
+  if (e.sender === grip.webContents) {
+    if (what === 'drag' && typeof arg === 'number') { const b = win.getContentBounds(); ratio = Math.min(0.6, Math.max(0.15, (arg - b.x) / b.width)); layout(); }
+    return;
+  }
   if (e.sender !== bar.webContents) return;
   const wc = emr.webContents;
   if (what === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
@@ -111,9 +221,9 @@ ipcMain.on('bar', (e, what, arg) => {
     if (/^https:\/\//.test(u)) wc.loadURL(u).catch(() => {});
   } else if (what === 'tab' && tabs[arg]) select(tabs[arg]);
   else if (what === 'close-tab' && tabs[arg]) closeTab(tabs[arg]);
-  else if (what === 'new-tab') newTab().webContents.loadURL('about:blank');
+  else if (what === 'new-tab' && tabs.length < MAX_TABS) newTab().webContents.loadURL('about:blank');
   else if (what === 'panel') { collapsed = !collapsed; layout(); tellBar(); }
-  else if (what === 'exit') app.quit();
+  else if (what === 'close') workspace(false);
   else if (what === 'ready') tellBar();
 });
 

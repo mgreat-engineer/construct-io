@@ -50,7 +50,7 @@ export default function Workspace() {
   const [editing, setEditing] = useState(null);
   return (
     <div>
-      <PageHead title="Workspace" />
+      <PageHead title="Settings" />
       <Tabs defaultValue={q.get("tab") || "agencies"}>
         <TabsList className="mb-6 flex-wrap h-auto">
           {[["agencies", "Agencies"], ["signature", "Signature"], ["billing", "Billing"], ["settings", "Settings"]].map(([k, l]) => <TabsTrigger key={k} value={k} data-testid={`workspace-tab-${k}`}>{l}</TabsTrigger>)}
@@ -74,7 +74,7 @@ export default function Workspace() {
           ))}
           {(!me.is_pro || me.agencies.length < 3) && <Button variant="outline" onClick={() => setAdding(true)} data-testid="add-agency-btn"><Plus className="h-4 w-4 mr-1" />Add agency</Button>}
           {me.is_pro && me.agencies.length >= 3 && <p className="text-xs text-muted-foreground">Pro includes up to 3 agency workspaces.</p>}
-          {me.is_pro && <div className="flex gap-4 pt-4 text-sm"><Link className="text-primary" to="/browser" data-testid="workspace-browser-link">Cloud browser & queue</Link><Link className="text-primary" to="/skills" data-testid="workspace-skills-link">My skills</Link></div>}
+          {me.is_pro && <div className="flex gap-4 pt-4 text-sm"><Link className="text-primary" to="/skills" data-testid="workspace-skills-link">My skills</Link></div>}
         </TabsContent>
         <TabsContent value="signature"><Card className="max-w-lg"><p className="text-sm text-muted-foreground mb-4">{me.has_signature ? "A signature is saved. Draw a new one to replace it." : "Draw or upload your signature."}</p><SignatureSaver onSaved={reload} /></Card></TabsContent>
         <TabsContent value="billing"><Billing /></TabsContent>
