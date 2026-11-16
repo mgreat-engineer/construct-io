@@ -93,7 +93,7 @@ export const DesktopChat = () => {
           </div>
         )}
         {saveable && !busy && <Button size="sm" variant="outline" onClick={saveRun} data-testid="save-as-skill-btn"><Sparkles className="h-3.5 w-3.5 mr-1.5" />Save as skill</Button>}
-        {watching && <p className="flex items-center gap-2 text-xs text-rose-600" data-testid="watching-banner"><span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />Watching your clicks. Passwords typed in normal sign-in boxes are not recorded.</p>}
+        {watching && <p className="flex items-center gap-2 text-xs text-rose-600" data-testid="watching-banner"><span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />Watching your clicks. Sign-in boxes are skipped; on picture screens sign in before pressing Watch me.</p>}
         <div ref={end} />
       </div>
 

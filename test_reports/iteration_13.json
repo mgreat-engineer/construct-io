@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 13 — notaBH web-side + new desktop backend endpoints. Backend: 9/9 new tests in test_iteration13_desktop_agent_skills.py + 17/17 regression in test_iteration12_desktop.py (26 passed in 55s). /api/desktop/skills/build chat source returns a draft skill with goto('{{emr.login_url}}'), login, find_client, check_duplicate, New Note click with where.at+why, fill '{{note.text}}', Submit click marked 'entered'; GET /api/skills lists it with status=draft and emr_key='nota-demo'. Watch source: username value 'bob' never leaks, 'Rivera' is replaced by a {{client.last_name}} template, search click emitted; empty events -> 422; starter -> 403. /api/desktop/agent: pro answer turn returns done=true with non-empty say; 'Search for Rivera' returns action.fill index 0 value containing 'rivera'; a 200+ char dictated message is refused (no fill carrying the long text); starter -> 403. Frontend at 1920x800 (pro.worker via Clerk ticket): desktop-sidebar present with sidebar-link-{home,clients,schedule,notes,workspace,skills,settings}; no mobile-bottom-nav, no 'Cloud Browser', no Admin link for pro. Workspace button navigates to /desktop and renders data-testid=desktop-get-page. /settings shows Settings heading, tabs workspace-tab-{agencies,signature,billing,settings}, and agency 'Harbor PRP' is visible. /workspace redirects to /settings. Home, Clients, Schedule, Notes all load with title 'notaBH' and no page errors. /skills lists 4 skill-item-* entries; clicking the entry-kind 'notaBH Demo EMR · Note entry' renders data-testid=steps-editor with 22 step-row-* nodes. At 600x800 signed-in -> data-testid=computer-only renders; signed-out -> landing page still renders normally.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration13_desktop_agent_skills.py",
+    "/app/backend/tests/test_iteration12_desktop.py",
+    "/app/test_reports/pytest/iteration13.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "desktop.py build_skill: when source='chat' the explain list is unused (steps_of_run doesn't zip it); fine if the UI only sends explain for 'watch', but worth guarding or documenting so a client can't accidentally send an explanation stream and see it ignored silently.",
+    "desktop.py steps_of_run(): first step's goto value forces '{{emr.login_url}}' only when 'not steps' before append — after the first goto, any later 'goto' passes a.value through without https scheme check. If the chat agent returned a non-https goto (currently blocked at agent_turn level), build_skill would still accept it as a subsequent step. Low risk today because the chat agent already refuses non-https goto, but consider a defence-in-depth check here.",
+    "desktop.py agent_turn(): refusal path returns {'feedback': ...} with no 'done'/'action' key; the frontend DesktopChat must treat 'feedback' as a soft refusal — confirm handling or add 'done': false explicitly for clarity.",
+    "AppShell.jsx MAIN uses label-based data-testid (good) but 'Workspace' is a <button>, not a NavLink, so there's no active state for /desktop — minor UX nit: the Workspace button never highlights, even while the user is on /desktop.",
+    "App.js ComputerOnly check uses window.matchMedia('(max-width: 899px)') evaluated once on render; it won't re-render on viewport resize. A matchMedia listener (or window.resize) would be more robust if a user drags the window across 900px while signed in. Minor.",
+    "SkillStudio.jsx StepsEditor: 'why' and 'where' block is gated by `s.why !== undefined || s.where`. For existing published skills that never had those fields, the editor silently omits them — intended, but means admins can't add a 'why' to a legacy step without opening devtools. Consider always rendering the why input when !readonly."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration13_desktop_agent_skills.py"
+  ],
+  "success_rate": {"backend": "100% (26/26)", "frontend": "100% of in-scope checks"},
+  "test_credentials": "Clerk sign-in tickets via /app/scripts/e2e_smoke.py token_for(...). Accounts in /app/memory/test_credentials.md.",
+  "seed_data_creation": "TestSkillsBuildChat and TestSkillsBuildWatch each create one draft skill per test and delete it in teardown_class via DELETE /api/skills/{id}. No other data created. Note: observed a stale 'TEST_mine_9428' draft skill owned by pro.worker from a prior run — not created in this iteration; left intact since not ours.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run new desktop endpoint tests serially: `cd /app/backend && python -m pytest tests/test_iteration13_desktop_agent_skills.py tests/test_iteration12_desktop.py -q -n0`. LLM latency 3-15s per call makes the suite ~55s total. Agent tests assert on structure, not exact wording. If a prior Electron claimer is still running, `pkill -f node_modules/electron` first (iter-12 context). A stale 'TEST_mine_9428' draft exists in pro.worker's skills — not created by this iteration; main agent may want to prune it.",
+  "rca of the issue": "No defects found."
+}

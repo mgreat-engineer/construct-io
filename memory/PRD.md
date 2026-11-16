@@ -106,6 +106,19 @@
 - Verified only on a local canvas mock (click by sight, focus, typing). NOT verified on ICANotes Classic. Screenshots (client data) go to OpenAI under the user's key: BAA with OpenAI needed before real client data
 - /app/image_testing.md holds the image test rules
 
+## Implemented (2026-06): Desktop v0.3 — two-part app, workspace, Watch me, Save as skill
+- Product is desktop-only. Electron window has two parts (desktop/main.js): `appView` = the full notaBH app (Home, Clients, Schedule, Notes, Workspace, Skills, Settings, Admin) and the workspace = assistant panel (25%, /desktop) + EMR browser (75%). Workspace opens from the sidebar Workspace button, when a note is claimed, or when the agent needs an answer; toolbar "Close" returns to the app. Divider (grip.html) drags to resize (15-60%), ☰ collapses the panel. Max 3 EMR tabs (extra pop-ups denied)
+- preload exposes `notabhDesktop.role` (app | panel), workspace(open), openApp(path), watch(on). App.js DesktopLock: panel view locked to /desktop, app view kept off /desktop. After sign-in in the app view, main reloads the hidden panel to /desktop so it can claim approved notes
+- Web: phone layout removed (no mobile header/bottom nav); signed-in viewport < 900px in a normal browser shows "notaBH runs on your computer" (App.js ComputerOnly). Old Workspace page is Settings at /settings (/workspace redirects; Stripe portal return URL updated). Sidebar Workspace goes to /desktop download page in a normal browser. Cloud Browser link removed (route /browser still exists)
+- Watch me (panel button): main attaches a CDP binding + recorder.js to every EMR tab; records clicks/inputs with element name, page and position (% of screen); on picture screens records the click point + a 640x420 crop of the frame taken just before the click, and typed keys. Worker can type explanations while watching. Stop -> POST /api/desktop/skills/build
+- Save as skill: after a successful chat/agent run the panel offers "Save as skill" (same endpoint, source chat)
+- /api/desktop/skills/build (desktop.py): events/trail -> steps; picture clicks named by OpenAI vision; one GPT pass writes note + why per step (worker's words first), swaps example values for {{templates}}, turns the client pick into find_client + check_duplicate, marks entered/signed, blanks credentials and untemplated text > 60 chars; saves a DRAFT skill (admin -> owner admin, worker -> private) with steps {action,target,value,note,why,where{page,x,y,at},mark}
+- Picture-screen skills (see_click/see_type/see_key) are not replayed by coordinates: automation.enqueue_note stores them as job.guide and runs the job in agent mode; the desktop agent follows the guide by sight
+- Skill Studio step editor shows Why and Where
+- Verified under Xvfb on preview: app/workspace switch, close, collapse, resize via synthetic drag, 3-tab cap, Watch me on Demo EMR (13 steps, templates, worker explanation used) and on a canvas mock (labels read from pictures), Save as skill from an agent run and that saved skill then passed the Demo EMR skill test. Testing agent iteration_13: backend 26/26 (run with -n0), web checks pass
+- NOT verified: Windows/Mac build, real mouse drag of the divider, production, real EMRs / ICANotes Classic, replay of a picture-screen skill on a real EMR, clicks inside cross-origin iframes during Watch me
+- Known gap: text typed on a picture screen while watching is captured (cannot tell a password box there); only templates or short values are stored, the banner tells workers to sign in before pressing Watch me
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

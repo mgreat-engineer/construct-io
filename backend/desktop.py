@@ -496,7 +496,7 @@ def steps_of_run(trail: list[dict]) -> list[dict]:
         size = a.get("size") or [0, 0]
         e = {"page": a.get("page"), "px": 100 * a["x"] / size[0], "py": 100 * a["y"] / size[1]} if a.get("x") is not None and size[0] and size[1] else {"page": a.get("page")}
         base = {"note": say, "why": say, "where": spot(e)}
-        if act == "goto":
+        if act == "goto" and (not steps or str(a.get("value") or "").startswith("https://")):
             steps.append({"action": "goto", "value": "{{emr.login_url}}" if not steps else str(a.get("value") or ""), "note": say or "Open the EMR"})
         elif act == "login":
             steps.append({"action": "login", "note": "Log in with the saved EMR login"})
