@@ -526,8 +526,8 @@ LIVE = ["running", "needs_input", "paused"]
 
 
 def for_desktop(j: dict, u: dict | None) -> bool:
-    """Jobs wait for notaBH Desktop once the worker has used it; stress tests and the no-skill agent stay in the cloud browser."""
-    return bool(j.get("desktop_only") or (u and u.get("desktop_seen") and j.get("mode", "skill") == "skill" and not j.get("scenario")))
+    """Jobs wait for notaBH Desktop once the worker has used it; stress tests stay in the cloud browser."""
+    return bool(j.get("desktop_only") or (u and u.get("desktop_seen") and not j.get("scenario")))
 
 
 async def reap_jobs():

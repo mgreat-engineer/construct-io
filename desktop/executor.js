@@ -15,6 +15,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
 const us = (d) => { const [y, m, dd] = d.split('-'); return `${m}/${dd}/${y}`; };
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SIG_FILE = path.join(os.tmpdir(), `notabh-signature-${process.pid}.png`);
+process.on('exit', () => { try { fs.rmSync(SIG_FILE, { force: true }); } catch { /* gone */ } });
 const CODE_RX = /verification code|one-time code|security code|authenticator|6-digit code|two-factor|2-step/i;
 
 class Runner {
@@ -57,12 +59,14 @@ class Runner {
     await sleep(520);
   }
 
-  async clickAt(pt) {
+  async clickAt(pt, times = 1) {
     await this.moveTo(pt);
     await this.js(`__nb.cursor(${pt.x}, ${pt.y}, true)`);
-    const ev = { x: pt.x, y: pt.y, button: 'left', clickCount: 1 };
-    await this.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...ev });
-    await this.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...ev });
+    for (let n = 1; n <= times; n++) {
+      const ev = { x: pt.x, y: pt.y, button: 'left', clickCount: n };
+      await this.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...ev });
+      await this.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...ev });
+    }
     await sleep(180);
   }
 
@@ -185,14 +189,14 @@ class Runner {
 
   async upload(target) {
     await this.moveTo(await this.find(target, 'upload'));
-    const file = path.join(os.tmpdir(), `notabh-signature-${process.pid}.png`);
-    fs.writeFileSync(file, Buffer.from(this.job.signature, 'base64'));
-    try {
-      const { result } = await this.cdp('Runtime.evaluate', { expression: '__nb.el' });
-      await this.cdp('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
-    } finally {
-      setTimeout(() => fs.rm(file, { force: true }, () => {}), 5000);
-    }
+    await this.uploadEl();
+  }
+
+  async uploadEl() {
+    // The browser reads the file when the form is sent, so it stays until notaBH closes.
+    fs.writeFileSync(SIG_FILE, Buffer.from(this.job.signature, 'base64'));
+    const { result } = await this.cdp('Runtime.evaluate', { expression: '__nb.el' });
+    await this.cdp('DOM.setFileInputFiles', { files: [SIG_FILE], objectId: result.objectId });
   }
 
   async step(st) {
@@ -267,4 +271,131 @@ class Runner {
   }
 }
 
-module.exports = { Runner };
+const DANGER = /delete|remove|discard|void|archive/i;
+const RISKY = /save|submit|finali[sz]e|approve|complete|send|\bpost\b|\bsign(?!\s*(in|on|out|up)\b)/i;
+
+// One action chosen by the notaBH agent for the worker's chat command.
+Runner.prototype.act = async function act(a) {
+  try {
+    if (a.action === 'goto') {
+      if (!/^https:\/\//.test(a.value || '')) return { ok: false, msg: 'refused: only https addresses' };
+      await this.step({ action: 'goto', value: a.value });
+      return { ok: true, msg: 'opened' };
+    }
+    if (a.action === 'login') {
+      await this.login();
+      return { ok: true, msg: 'ok' };
+    }
+    if (a.action === 'find_client') {
+      await this.findClient();
+      try { await this.checkDuplicate(); } catch (e) {
+        if (!(e instanceof Resume)) throw e;
+        return { ok: true, flags: ['client_ok', 'filled'], msg: 'this note is already saved in the EMR; continue to signing' };
+      }
+      return { ok: true, flags: ['client_ok'], msg: 'chart is open, identity confirmed' };
+    }
+    if (a.ask && !a.confirmed) return { confirm: a.ask, ask: a.ask };
+    if (a.action === 'confirm_done') return { ok: true, verified: true, msg: 'You confirmed the note is saved and signed in the EMR' };
+    if (a.action === 'wait') { await sleep(1500); return { ok: true, msg: 'waited' }; }
+    if (a.action === 'click_at') {
+      const pt = { x: Math.round(Number(a.x)), y: Math.round(Number(a.y)) };
+      if (!(pt.x >= 0 && pt.y >= 0)) return { ok: false, msg: 'refused: bad coordinates' };
+      if (DANGER.test(a.name || '')) return { ok: false, msg: 'refused: that control could remove or discard a record' };
+      if ((a.commits || RISKY.test(a.name || '')) && !a.confirmed) return { confirm: norm(a.name).slice(0, 60) || 'this button' };
+      await this.clickAt(pt, a.double ? 2 : 1);
+      await this.settle();
+      await sleep(700);
+      return { ok: true, msg: `clicked (${norm(a.name)}) at ${pt.x},${pt.y}` };
+    }
+    if (a.action === 'type') {
+      await this.typeText(a.value || '');
+      return { ok: true, flags: a.exact ? ['filled'] : [], msg: a.exact ? 'typed the approved note text' : 'typed' };
+    }
+    if (a.action === 'key') {
+      const k = KEYS[String(a.value || '').toLowerCase()];
+      if (!k) return { ok: false, msg: 'refused: unknown key' };
+      await this.press(k);
+      await sleep(500);
+      return { ok: true, msg: `pressed ${a.value}` };
+    }
+    if (a.action === 'scroll') {
+      await this.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(Number(a.x) || 400), y: Math.round(Number(a.y) || 400), deltaX: 0, deltaY: Number(a.value) < 0 ? -400 : 400 });
+      await sleep(500);
+      return { ok: true, msg: 'scrolled' };
+    }
+    const pt = await this.js(`__nb.pick(${Number(a.index)})`);
+    if (!pt) return { ok: false, msg: 'FAILED, that element is no longer on screen' };
+    const name = `${pt.name} ${a.name || ''}`;
+    if (a.action === 'click') {
+      if (DANGER.test(name)) return { ok: false, msg: 'refused: that control could remove or discard a record' };
+      if (RISKY.test(name) && !a.confirmed) return { confirm: norm(pt.name || a.name).slice(0, 60) };
+      await this.clickAt(pt);
+      await this.settle();
+    } else if (a.action === 'fill') {
+      if (!['INPUT', 'TEXTAREA'].includes(pt.tag) || pt.type === 'password') return { ok: false, msg: 'refused: not a text field' };
+      await this.clickAt(pt);
+      const got = await this.js(`__nb.set(${JSON.stringify(a.value || '')})`);
+      if (a.exact && norm(got) !== norm(a.value)) throw new StepError('needs_attention', "Entered text didn't match the approved note. Nothing was submitted.");
+      if (a.exact) return { ok: true, flags: ['filled'], msg: 'ok (note text entered and checked)' };
+    } else if (a.action === 'select') {
+      if (pt.tag !== 'SELECT') return { ok: false, msg: 'refused: not a list' };
+      await this.moveTo(pt);
+      if (!(await this.js(`__nb.choose(${JSON.stringify(a.value || '')})`))) return { ok: false, msg: `FAILED, “${a.value}” isn't a choice there` };
+    } else if (a.action === 'check') {
+      if (!(await this.js('__nb.el.checked'))) await this.clickAt(pt);
+      if (!(await this.js('__nb.el.checked'))) await this.js('__nb.el.click()');
+    } else if (a.action === 'upload_signature') {
+      if (pt.type !== 'file') return { ok: false, msg: 'refused: not a file field' };
+      await this.moveTo(pt);
+      await this.uploadEl();
+    } else return { ok: false, msg: 'refused: unknown action' };
+    return { ok: true, msg: `ok (${norm(a.name)})` };
+  } catch (e) {
+    if (e instanceof Stop) return { ok: true, verified: true, msg: 'This note is already in the EMR and signed' };
+    if (e instanceof StepError) return { ok: false, fatal: e.kind, msg: e.message };
+    return { ok: false, msg: 'FAILED, that element could not be used' };
+  }
+};
+
+const KEYS = {
+  enter: ['Enter', 13, '\r'], tab: ['Tab', 9], escape: ['Escape', 27], backspace: ['Backspace', 8], delete: ['Delete', 46],
+  up: ['ArrowUp', 38], down: ['ArrowDown', 40], left: ['ArrowLeft', 37], right: ['ArrowRight', 39], pagedown: ['PageDown', 34], pageup: ['PageUp', 33],
+};
+
+Runner.prototype.press = async function press([key, code, text]) {
+  const ev = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+  await this.cdp('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text } : {}), ...ev });
+  await this.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...ev });
+};
+
+// Real key presses, for EMR screens that are a picture of a remote desktop and have no text fields to set.
+Runner.prototype.typeText = async function typeText(value) {
+  for (const ch of String(value).replace(/\r\n?/g, '\n')) {
+    if (this.cancelled) throw new StepError('cancelled', 'Cancelled');
+    if (ch === '\n') await this.press(KEYS.enter);
+    else {
+      const up = ch.toUpperCase();
+      const code = /[A-Z0-9 ]/.test(up) ? up.charCodeAt(0) : 0;
+      const ev = { key: ch, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+      await this.cdp('Input.dispatchKeyEvent', { type: 'keyDown', text: ch, unmodifiedText: ch, ...ev });
+      await this.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...ev });
+    }
+    await sleep(8);
+  }
+};
+
+async function observe(wc) {
+  const r = new Runner(wc, {}, () => {}, {});
+  await r.settle();
+  const s = await r.js(`({ title: document.title, url: location.href.split('?')[0], text: document.body.innerText.slice(0, 12000), els: __nb.scan(), visual: __nb.visual(), size: [innerWidth, innerHeight] })`);
+  if (s.visual) {
+    await r.js(`(() => { const c = document.querySelector('[data-notabh-cursor]'); if (c) c.remove(); })()`);
+    const img = await wc.capturePage();
+    s.shot = img.resize({ width: s.size[0], height: s.size[1] }).toJPEG(72).toString('base64');
+  }
+  return s;
+}
+
+const agentJob = (a) => ({ emr: a.emr || {}, client: a.client || {}, note: a.note || {}, signature: a.signature, steps: [{ mark: 'entered' }] });
+
+module.exports = { Runner, observe, agentJob };

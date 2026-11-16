@@ -88,7 +88,26 @@
 - Verified on Linux Electron under Xvfb against preview (desktop/test_drive.py): Demo EMR test note and a real approved note both ended verified. NOT verified: Windows/Mac installers, production, real EMRs
 - EMR password is sent to the signed-in desktop app over HTTPS for the login step (move to OS keychain later)
 
+## Implemented (2026-06): notaBH Desktop v0.2 — chat agent, tabs, collapsible panel
+- Cause of "left panel shows Notes, no chat": after sign-in Clerk sends the user to "/", so the panel left /desktop. App.js `DesktopLock` keeps the panel on /desktop inside the desktop app
+- Left panel is now a chat (components/DesktopChat.jsx, lib/desktopAgent.js): worker types a command or question; loop = desktop `observe()` (page text + controls of the active tab) -> POST /api/desktop/agent (one action per turn, GPT-6 Luna) -> desktop `act()` with the visible arrow. Stop button; chat history in db.assistant_msgs
+- Guardrails in code: delete/remove/discard/void/archive never clicked; Save/Submit/Sign/Send/Approve/Complete clicks return `confirm` and need the worker's Yes (executor.js RISKY); passwords typed only by `login` and only when the page's site matches the agency's EMR site; free-text fill max 60 chars; note text only from {{note.text}} and checked after typing; client opened only by find_client (name + DOB + EMR ID)
+- "Submit my note" -> action send_note queues the approved note (jobs.first) and the panel claims it. Jobs with no taught skill (mode agent) now run on Desktop too (automation.for_desktop) using the same agent loop with the note as the goal; server marks entered/signed from the screen and only accepts done when the note shows signed
+- EMR pop-up windows (ICANotes Classic) open as tabs inside the app (main.js newTab via setWindowOpenHandler createWindow, opener kept); tab strip with close and +; agent works on the active tab. Skill runs stay on the tab they started on
+- Toolbar: hide/show left panel button, Exit button (quits the app). Heartbeat every 30s while a job waits for the worker
+- Signature temp file now kept until the app exits (it was deleted after 5s, before the form was sent, in agent mode)
+- Verified on Linux Electron under Xvfb against preview (desktop/test_chat.py): chat command "Sign in to my EMR"; no-skill agent note entered, signed, verified on Demo EMR with 3 confirms; taught-skill test note; pop-up opened as tab; panel collapse. tests/test_iteration12_desktop.py passes with `-n0` (file is order-dependent, fails under xdist)
+- NOT verified: Windows/Mac build of 0.2, production, any real EMR, pages built from iframes, ICANotes Classic content (picture stream: needs the vision agent, OPENAI_API_KEY requested)
+
+## Implemented (2026-06): Desktop vision agent for picture-stream EMR screens (ICANotes Classic)
+- desktop observe() flags `visual` when a canvas/iframe/embed/video/img covers >=45% of the page and attaches a JPEG screenshot at CSS-pixel size; /api/desktop/agent then uses OpenAI vision (user's OPENAI_API_KEY, model gpt-5.6-terra via emergentintegrations LlmChat + ImageContent) and returns click_at(x,y,label,commits) / type / key / scroll / wait
+- executor.js: click_at with the visible arrow, typeText as real key presses, press(), mouse wheel
+- Guardrails on picture screens are weaker (label comes from the model): delete-type labels refused, Save/Submit/Sign labels or commits=true need the worker's Yes, before typing {{note.text}} the worker confirms the chart (name, DOB, EMR ID), and "done" asks the worker to confirm saved and signed. No automatic client match, duplicate check or text verification there
+- Verified only on a local canvas mock (click by sight, focus, typing). NOT verified on ICANotes Classic. Screenshots (client data) go to OpenAI under the user's key: BAA with OpenAI needed before real client data
+- /app/image_testing.md holds the image test rules
+
 ## Backlog
+- P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes
 - P2: Pro+ client lookup, security testing of cloud browser, retention/deletion controls, HIPAA safeguards/BAA providers, real EMR onboarding, Stripe live
 - Note: cloud browser runs in the backend process (few concurrent browsers); production deploy needs Chromium available

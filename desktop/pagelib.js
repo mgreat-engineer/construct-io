@@ -20,6 +20,31 @@ module.exports = `(() => {
   let cur = null;
   const nb = window.__nb = {
     el: null,
+    els: [],
+    scan() {
+      nb.els = [...document.querySelectorAll('a,button,input,select,textarea,[role=button]')].filter((e) => e.type !== 'hidden' && (e.type === 'file' || vis(e))).slice(0, 90);
+      return nb.els.map((e, i) => {
+        let l = '';
+        if (e.id) { const x = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (x) l = x.innerText.trim(); }
+        const f = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName), btn = ['submit', 'button'].includes(e.type);
+        const o = { i, tag: e.tagName.toLowerCase(), type: e.type || '', label: l.slice(0, 60), text: (f ? (btn ? e.value || '' : '') : (e.innerText || e.getAttribute('aria-label') || e.title || '')).trim().slice(0, 50), name: e.name || '', placeholder: e.placeholder || '' };
+        const row = e.tagName === 'A' && e.closest('tr,[role=row],li');
+        if (row) o.row = row.innerText.replace(/\\s+/g, ' ').trim().slice(0, 100);
+        if (e.tagName === 'SELECT') o.options = [...e.options].map((x) => x.text).slice(0, 12);
+        if (f && !btn && e.type !== 'password' && e.type !== 'file') o.filled = ['checkbox', 'radio'].includes(e.type) ? e.checked : !!e.value;
+        return o;
+      });
+    },
+    visual() {
+      const area = innerWidth * innerHeight;
+      return [...document.querySelectorAll('canvas,iframe,embed,object,video,img')].some((e) => { const r = e.getBoundingClientRect(); return vis(e) && r.width * r.height >= area * 0.45; });
+    },
+    pick(i) {
+      nb.el = nb.els[i] && nb.els[i].isConnected ? nb.els[i] : null;
+      const p = nb.point();
+      if (p) p.name = names(nb.el)[0] || '';
+      return p;
+    },
     find(target, kind) {
       const t = low(target);
       const els = [...document.querySelectorAll(SEL[kind] || SEL.click)].filter((e) => kind === 'upload' || vis(e));

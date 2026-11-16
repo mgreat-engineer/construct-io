@@ -58,12 +58,19 @@ const AuthPage = ({ children }) => (
   </div>
 );
 
+const DesktopLock = () => {
+  const loc = useLocation();
+  const free = ["/desktop", "/sign-in", "/sign-up", "/onboarding", "/payment"].some((p) => loc.pathname.startsWith(p));
+  return window.notabhDesktop && !free ? <Navigate to="/desktop" replace /> : null;
+};
+
 const P = (el) => <Private>{el}</Private>;
 
 function App() {
   return (
     <BrowserRouter>
       <ClerkAuthProvider>
+        <DesktopLock />
         <Routes>
           <Route path="/sign-in/*" element={<AuthPage><SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp /></AuthPage>} />
           <Route path="/sign-up/*" element={<AuthPage><SignUp routing="path" path="/sign-up" signInUrl="/sign-in" /></AuthPage>} />

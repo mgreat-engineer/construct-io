@@ -1,12 +1,17 @@
 import base64
+import os
 import hashlib
+import json
+import re
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import automation as A
-from core import db, now, new_id, pro, require_role, get_object, audit
+from core import db, now, new_id, pro, require_role, get_object, audit, llm_json, logger, is_demo, decrypt
+from browser import site_of, login_url_of
 
 router = APIRouter(prefix="/api/desktop")
 OPEN = ["queued", "running", "needs_input", "paused"]
@@ -52,7 +57,7 @@ async def claim(m: dict = Depends(pro)):
     if m.get("queue_paused") or await db.jobs.find_one({"user_id": uid, "status": {"$in": A.LIVE}}):
         return {"job": None}
     u = {"desktop_seen": True}
-    for j in await db.jobs.find({"user_id": uid, "status": "queued"}).sort("created_at", 1).to_list(50):
+    for j in await db.jobs.find({"user_id": uid, "status": "queued"}).sort([("first", -1), ("created_at", 1)]).to_list(50):
         if not A.for_desktop(j, u):
             continue
         job = await db.jobs.find_one_and_update({"id": j["id"], "status": "queued"},
@@ -78,9 +83,17 @@ async def claim(m: dict = Depends(pro)):
             continue
         steps = [{**st, "target": A.render(st.get("target", ""), ctx), "value": A.render(st.get("value", ""), ctx)} for st in job["steps"]]
         await audit(uid, "desktop.claim", job["id"])
-        return {"job": {"id": job["id"], "steps": steps, "emr": ctx["emr"], "client": ctx["client"], "note": ctx["note"],
+        return {"job": {"id": job["id"], "mode": job.get("mode", "skill"), "steps": steps, "emr": ctx["emr"], "client": ctx["client"], "note": ctx["note"],
                         "signature": base64.b64encode(sig).decode()}}
     return {"job": None}
+
+
+async def mark(job: dict, mk: str):
+    await db.jobs.update_one({"id": job["id"]}, {"$set": {"result": mk}})
+    await A.set_note_entry(job.get("note_id"), mk)
+    if mk == "signed" and job.get("note_id"):
+        await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"], "version": job.get("note_version"),
+                                         "event": "signed_in_emr", "job_id": job["id"], "detail": "Signed in EMR with saved signature", "at": now()})
 
 
 class EventIn(BaseModel):
@@ -106,11 +119,7 @@ async def event(jid: str, body: EventIn, m: dict = Depends(pro)):
     if body.step is not None:
         upd["current_step"] = body.step
     if body.mark in ("entered", "signed"):
-        upd["result"] = body.mark
-        await A.set_note_entry(job.get("note_id"), body.mark)
-        if body.mark == "signed" and job.get("note_id"):
-            await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"], "version": job.get("note_version"),
-                                             "event": "signed_in_emr", "job_id": jid, "detail": "Signed in EMR with saved signature", "at": now()})
+        await mark(job, body.mark)
     await db.jobs.update_one({"id": jid}, {"$set": upd})
     if body.msg and body.level in ("step", "info", "ok", "heal", "wait", "error"):
         await A.job_log(jid, body.level, body.msg[:300], body.step)
@@ -132,3 +141,293 @@ async def finish(jid: str, body: FinishIn, m: dict = Depends(pro)):
     if body.error:
         await db.jobs.update_one({"id": jid}, {"$set": {"error": body.error[:300]}})
     return {"status": await A.finish_job(job, body.status)}
+
+
+# ---------------- chat agent: the worker types a command, the agent works the EMR page in notaBH Desktop ----------------
+DANGER = re.compile(r"delete|remove|discard|void|archive", re.I)
+SIGNED = re.compile(r"(?<!not )(?<!be )(?<!un)\bsigned\b(?! (in|on|out|up)\b)", re.I)
+WAITING = [None, "ready", "queued", "no_skill", "not_connected", "failed", "needs_attention"]
+CHAT_SYS = (
+    "You are the notaBH agent. You sit beside a browser on a behavioral health worker's own computer that shows their EMR website. "
+    "The worker types a request. Each turn you see the current screen and choose exactly ONE next action.\n"
+    "Actions:\n"
+    "- answer: the worker asked a question or nothing needs doing. Put the reply in 'say'. Say where things are by their visible labels; never invent what is on screen.\n"
+    "- click / fill / select / check: act on one element by its index.\n"
+    "- goto: open an https address (value).\n"
+    "- login: a sign-in form is showing (the system types the saved EMR login itself; never fill a password).\n"
+    "- send_note: the worker wants an approved note entered/submitted in the EMR. Set 'note' to its number from 'Approved notes waiting'. "
+    "The system then enters and signs that note itself. If the worker says all or next, choose the first.\n"
+    "- done: the request is finished. Say briefly what was done.\n"
+    "- stuck: you cannot continue safely (say why).\n"
+    "Rules: fill only short values the worker gave you (a name, a date, a search word). Never write note text yourself. "
+    "Never delete, discard, void or edit records. Do not repeat an action that already succeeded. One action per turn.\n"
+)
+JOB_SYS = (
+    "You are the notaBH agent. You enter ONE approved behavioral health note into the EMR website on the worker's own computer and sign it. "
+    "Each turn you see the current screen and choose exactly ONE next action.\n"
+    "Actions:\n"
+    "- goto: open an https address (value).\n"
+    "- login: a sign-in form is showing (the system types the saved login itself).\n"
+    "- find_client: you are signed in and the client's chart is not open yet. The system searches and matches name, date of birth and "
+    "EMR ID number itself. Never click a client yourself.\n"
+    "- click / fill / select / check / upload_signature: act on one element by its index.\n"
+    "- done: the screen shows this note saved AND signed.\n"
+    "- stuck: you cannot continue safely (say why).\n"
+    "Rules: fill values only with these templates: {{note.service_date}} (YYYY-MM-DD), {{note.service_date_us}} (MM/DD/YYYY), "
+    "{{note.start_time}}, {{note.end_time}} (HH:MM), {{note.type_label}}, {{note.text}}. Never write note text yourself. "
+    "Fill every required field before saving. Prefer submit/finalize over saving a draft. Close popups with their close button. "
+    "To sign: open signing, upload_signature into the signature file field, check the attestation box, then apply the signature. "
+    "Never delete, discard or edit other records. Do not repeat an action that already succeeded.\n"
+)
+OUT = ('Return {"action": "...", "index": number or null, "value": "text or null", "note": number or null, '
+       '"say": "short plain description of this step, or your reply", "learn": "one short sentence or null"}. '
+       "Use 'learn' only when the worker teaches you how this EMR or their agency works; no client names or details in it.")
+
+
+VISION_MODEL = ("openai", "gpt-5.6-terra")
+VISION_SYS = (
+    "{who} The EMR screen is a PICTURE (a remote desktop stream), so you work from the attached screenshot, which is {w}x{h} pixels. "
+    "Each turn choose exactly ONE next action.\n"
+    "Actions:\n"
+    "- click_at: click one point. Give x and y as pixel coordinates in the screenshot (centre of the control), 'label' = the exact visible text of the control, "
+    "'double': true for a double-click, and 'commits': true if the click saves, submits, signs, sends, finalizes or approves anything.\n"
+    "- type: type 'value' with the keyboard into the field that has focus (click the field first, in an earlier turn).\n"
+    "- key: press one key (value: Enter, Tab, Escape, Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown).\n"
+    "- scroll: scroll at x,y (value: 400 down, -400 up).\n"
+    "- wait: the screen is still loading.\n"
+    "- goto: open an https address (value).\n"
+    "{extra}"
+    "- stuck: you cannot continue safely (say why).\n"
+    "Rules: read the screenshot carefully and only click controls you can actually see. Never type a password. Never click anything that deletes, removes, "
+    "discards, voids or archives. If the last click had no visible effect, do not repeat the same point; look again and adjust. {rules}\n"
+    'Return {{"action": "...", "x": number or null, "y": number or null, "label": "visible text or null", "double": false, "commits": false, '
+    '"value": "text or null", "note": number or null, "say": "short plain description of this step, or your reply"}}.'
+)
+VISION_CHAT = ("- answer: the worker asked a question or nothing needs doing. Put the reply in 'say'.\n"
+               "- send_note: the worker wants an approved note entered in the EMR. Set 'note' to its number from 'Approved notes waiting'.\n"
+               "- done: the request is finished. Say briefly what was done.\n")
+VISION_JOB = "- done: the screen shows this note saved AND signed.\n"
+VISION_JOB_RULES = ("Open the chart of exactly this client (check name, date of birth and EMR ID number on screen before going on). "
+                    "Type values only with these templates: {{note.service_date}}, {{note.service_date_us}}, {{note.start_time}}, {{note.end_time}}, {{note.type_label}}, "
+                    "{{note.text}}. Never write note text yourself.")
+
+
+async def vision_json(system: str, prompt: str, shot: str) -> dict:
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+    key = os.environ.get("OPENAI_API_KEY")
+    if not key:
+        raise HTTPException(503, "This EMR screen is a picture and needs the vision agent. The OpenAI key isn't set up yet.")
+    chat = LlmChat(api_key=key, session_id=new_id(), system_message=system + "\nRespond with valid JSON only, no prose, no code fences.").with_model(*VISION_MODEL)
+    raw = await chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(image_base64=shot)]))
+    mt = re.search(r"\{.*\}", raw, re.S)
+    return json.loads(mt.group(0) if mt else raw)
+
+
+class Screen(BaseModel):
+    title: str = ""
+    url: str = ""
+    text: str = ""
+    els: list[dict] = []
+    shot: str = ""
+    size: list[int] = []
+
+
+class AgentIn(BaseModel):
+    session_id: str
+    message: str = ""
+    job_id: str | None = None
+    screen: Screen
+    history: list[str] = []
+    flags: dict = {}
+
+
+def site(url: str) -> str:
+    return "nota-demo" if is_demo(url) else site_of(urlparse(url).hostname or "")
+
+
+def saved_login(a: dict) -> dict:
+    return {"username": a.get("emr_username", ""), "password": decrypt(a["emr_password_enc"]) if a.get("emr_password_enc") else ""}
+
+
+async def waiting_notes(uid: str) -> list[dict]:
+    notes = await db.notes.find({"user_id": uid, "status": "approved", "entry_status": {"$in": WAITING}}).sort("approved_at", -1).to_list(15)
+    out = []
+    for n in notes:
+        c = await db.clients.find_one({"id": n["client_id"]}) or {}
+        out.append({"id": n["id"], "who": f"{c.get('first_name', '')} {c.get('last_name', '')}".strip(), "date": n.get("service_date"), "start": n.get("start"),
+                    "kind": "monthly summary" if n.get("kind") == "summary" else "progress note", "status": n.get("entry_status") or "ready"})
+    return out
+
+
+@router.post("/agent")
+async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
+    uid, sc = m["user_id"], body.screen
+    q = body.message.strip()[:2000]
+    job = ctx = None
+    if body.job_id:
+        job = await mine(body.job_id, m)
+        if job["status"] not in A.LIVE or job.get("cancel"):
+            return {"done": True, "status": "cancelled", "say": "Stopped."}
+        ctx, _ = await A.build_ctx(job)
+        await db.jobs.update_one({"id": job["id"]}, {"$set": {"desktop_beat": now()}})
+
+    async def save(role, text):
+        await db.assistant_msgs.insert_one({"id": new_id(), "user_id": uid, "session_id": body.session_id, "role": role, "text": text, "at": now()})
+
+    hist = await db.assistant_msgs.find({"user_id": uid, "session_id": body.session_id}, {"_id": 0}).sort("at", 1).to_list(200)
+    if q:
+        await save("worker", q)
+    text, flags, signed, notes = A.norm(sc.text), body.flags, False, []
+    here = site(sc.url) if sc.url.startswith("http") else ""
+    facts = await db.emr_knowledge.find({"user_id": uid, "site": here}, {"_id": 0}).sort("at", 1).to_list(40) if here else []
+    tips = "What the worker has taught you about this EMR:\n" + ("\n".join(f"- {f['text']}" for f in facts) or "nothing yet") + "\n"
+    acts = "Your actions so far for this request:\n" + ("\n".join(body.history[-10:]) or "none") + "\n"
+    if job:
+        c, n = ctx["client"], ctx["note"]
+        note = A.norm(n["text"])
+        text = text.replace(note, "[approved note text]")
+        if flags.get("filled") and note[:120] in A.norm(sc.text):
+            if job.get("result") not in ("entered", "signed"):
+                await mark(job, "entered")
+            if SIGNED.search(text):
+                signed = True
+                if job.get("result") != "signed":
+                    await mark(job, "signed")
+        saved = job.get("result") in ("entered", "signed") or signed
+        prompt = (f"Goal: enter the approved {n['type_label']} for client {c['first_name']} {c['last_name']}, service date {n['service_date']} "
+                  f"{n.get('start_time', '')}-{n.get('end_time', '')}, save it, sign it with the saved signature, and finish when it shows as signed.\n"
+                  f"The EMR sign-in address is {ctx['emr']['login_url']}\n{tips}"
+                  f"Progress: chart_open={bool(flags.get('client_ok'))}, note_text_entered={bool(flags.get('filled'))}, saved={saved}, signed={signed}\n{acts}")
+        system = JOB_SYS
+    else:
+        notes = await waiting_notes(uid)
+        talk = "\n".join(f"{h['role']}: {h['text'][:600]}" for h in hist[-8:]) or "none"
+        waiting = "\n".join(f"{i + 1}. {x['who']}, {x['kind']}, {x['date']} {x['start'] or ''} ({x['status']})" for i, x in enumerate(notes)) or "none"
+        ags = await db.agencies.find({"user_id": uid}).to_list(20)
+        emrs = "\n".join(f"- {a.get('emr_name') or a.get('name')}: {login_url_of(a)}" for a in ags if a.get("emr_system") == "nota_demo" or a.get("emr_url")) or "none"
+        prompt = (f"{tips}Worker's EMR sign-in addresses:\n{emrs}\nApproved notes waiting to be entered in the EMR:\n{waiting}\n"
+                  f"Conversation so far:\n{talk}\n" + (f"Worker's request: {q}\n" if q else "Continue the worker's last request.\n") + acts)
+        system = CHAT_SYS
+    prompt += (f"Screen title: {sc.title[:120]}\nScreen address: {sc.url[:120] or 'no page open'}\nScreen text: {text[:2500]}\n"
+               f"Elements: {json.dumps(sc.els[:90])[:7000]}")
+    vision = bool(sc.shot) and len(sc.size) == 2
+    try:
+        if vision:
+            if len(sc.shot) > 4_000_000:
+                raise HTTPException(413, "The screen picture is too large")
+            who = (system.split(". Each turn")[0] + ".")
+            vsys = VISION_SYS.format(who=who, w=sc.size[0], h=sc.size[1], extra=VISION_JOB if job else VISION_CHAT,
+                                     rules=VISION_JOB_RULES if job else "Type only short values the worker gave you; never write note text yourself.")
+            out = await vision_json(vsys, prompt.split("Screen title:")[0] + f"Screen address: {sc.url[:120]}\nThe screenshot is attached.", sc.shot)
+        else:
+            out = await llm_json(system + OUT, prompt)
+        a, idx, raw, say = out.get("action"), out.get("index"), str(out.get("value") or ""), str(out.get("say") or "").strip()[:600]
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("desktop agent failed")
+        raise HTTPException(502, "The agent couldn't read the screen just now. Try again.")
+    learned = None
+    if not job and isinstance(out.get("learn"), str) and out["learn"].strip() and here:
+        learned = {"id": new_id(), "user_id": uid, "site": here, "text": out["learn"].strip()[:300], "at": now()}
+        await db.emr_knowledge.insert_one(dict(learned))
+        learned = learned["text"]
+
+    def no(why):
+        return {"feedback": f"{a} {idx if idx is not None else ''} -> refused: {why}", "learned": learned}
+
+    async def end(reply, status):
+        await save("assistant", reply)
+        return {"done": True, "say": reply, "status": status, "learned": learned}
+
+    def go(act):
+        return {"action": act, "say": say or act["action"], "learned": learned}
+
+    if a in ("answer", "done", "stuck"):
+        if not job:
+            return await end(say or "Done.", "done")
+        if a == "done" and vision:
+            return go({"action": "confirm_done", "ask": "Does your EMR show this note saved and signed?"})
+        if a == "done":
+            return await end(say or "Entered and signed in the EMR.", "verified") if signed else no("the screen does not show the note as signed yet")
+        return await end(say or "I couldn't continue safely. Check the EMR before trying again.", "needs_attention")
+    if a == "send_note":
+        try:
+            n = notes[int(out.get("note")) - 1]
+        except Exception:
+            return no("choose a number from 'Approved notes waiting'")
+        if not await db.jobs.find_one({"note_id": n["id"], "status": {"$in": OPEN}}):
+            full = await db.notes.find_one({"id": n["id"]})
+            st = await A.enqueue_note(full, await db.agencies.find_one({"id": full["agency_id"]}), m)
+            await A.set_note_entry(n["id"], st)
+            if st != "queued":
+                return await end(f"I can't send {n['who']}'s note yet: that agency's EMR login isn't connected in notaBH.", "done")
+        await db.jobs.update_one({"note_id": n["id"], "status": "queued"}, {"$set": {"first": True}})
+        return {**await end(say or f"Starting {n['who']}'s note now.", "done"), "start": True}
+    if a == "goto":
+        return go({"action": "goto", "value": raw}) if raw.startswith("https://") else no("only https addresses")
+    if vision:
+        label = str(out.get("label") or "")[:60]
+        if a == "click_at":
+            try:
+                x, y = float(out.get("x")), float(out.get("y"))
+            except (TypeError, ValueError):
+                return no("give x and y")
+            if not (0 <= x <= sc.size[0] and 0 <= y <= sc.size[1]):
+                return no("coordinates are outside the screenshot")
+            if DANGER.search(label):
+                return no("that control could remove or discard a record")
+            return go({"action": "click_at", "x": x, "y": y, "name": label, "double": bool(out.get("double")), "commits": bool(out.get("commits"))})
+        if a == "type":
+            if "{{" in raw and not job:
+                return no("no note is being entered; use send_note")
+            if "{{" not in raw and len(raw) > 60:
+                return no("never write note text yourself")
+            act = {"action": "type", "value": A.render(raw, ctx) if job else raw, "exact": "note.text" in raw}
+            if act["exact"]:
+                c = ctx["client"]
+                act["ask"] = (f"Type the approved note into the chart open on screen? Check it is {c['first_name']} {c['last_name']}, "
+                              f"date of birth {c['dob']}, EMR ID {c.get('emr_id') or 'not set'}.")
+            return go(act)
+        if a in ("key", "scroll", "wait"):
+            return go({"action": a, "value": raw, "x": out.get("x"), "y": out.get("y")})
+        return no("on a picture screen use click_at, type, key, scroll, wait or goto")
+    if a == "login":
+        if job:
+            emr = ctx["emr"] if site(ctx["emr"]["login_url"]) == here else {}
+        else:
+            ag = next((x for x in ags if here and site(login_url_of(x)) == here), None)
+            emr = saved_login(ag) if ag else {}
+        return go({"action": "login", "emr": emr})
+    if a == "find_client":
+        return go({"action": "find_client", "client": ctx["client"], "note": ctx["note"]}) if job else no("only while a note is being entered; use send_note")
+    if a not in ("click", "fill", "select", "check", "upload_signature") or not isinstance(idx, int) or not 0 <= idx < len(sc.els):
+        return no("unknown action or index")
+    e = sc.els[idx]
+    name = str(e.get("label") or e.get("text") or e.get("placeholder") or e.get("name") or "")[:60]
+    act = {"action": a, "index": idx, "name": name}
+    if job and not flags.get("client_ok"):
+        if a != "click":
+            return no("open the client's chart with find_client first")
+        if ctx["client"]["last_name"].lower() in f"{name} {e.get('row', '')}".lower():
+            return no("never pick a client yourself, use find_client")
+    if a == "click" and DANGER.search(name):
+        return no("that control could remove or discard a record")
+    if a in ("fill", "select"):
+        if e.get("type") == "password":
+            return no("use login; the system types the password itself")
+        if "{{" in raw and not job:
+            return no("no note is being entered; use send_note")
+        if "{{" not in raw and len(raw) > 60:
+            return no("never write note text yourself")
+        act["value"] = A.render(raw, ctx) if job else raw
+        act["exact"] = "note.text" in raw
+    if a == "upload_signature":
+        if not job:
+            return no("only while a note is being entered")
+        owner = await db.users.find_one({"user_id": uid}) or {}
+        sig = A.BLANK_PNG
+        if owner.get("signature_path"):
+            sig, _ = await run_in_threadpool(get_object, owner["signature_path"])
+        act["signature"] = base64.b64encode(sig).decode()
+    return go(act)

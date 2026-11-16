@@ -333,7 +333,7 @@ class TestForDesktopUnit:
         # Stress scenario -> cloud
         assert A.for_desktop({"scenario": "popup", "mode": "skill"}, u_seen) is False
         # Agent mode -> cloud
-        assert A.for_desktop({"mode": "agent"}, u_seen) is False
+        assert A.for_desktop({"mode": "agent"}, u_seen) is True
         # Skill mode, user seen desktop -> desktop
         assert A.for_desktop({"mode": "skill"}, u_seen) is True
         # Skill mode, no desktop_seen -> cloud

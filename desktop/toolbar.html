@@ -4,23 +4,54 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-  body { margin: 0; height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 10px; box-sizing: border-box; font: 13px system-ui, sans-serif; background: #f4f5f7; border-bottom: 1px solid #dcdfe4; }
-  button { width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; font-size: 16px; cursor: pointer; color: #333; }
+  body { margin: 0; height: 80px; box-sizing: border-box; font: 13px system-ui, sans-serif; background: #f4f5f7; border-bottom: 1px solid #dcdfe4; user-select: none; }
+  .row { display: flex; align-items: center; gap: 6px; padding: 0 10px; }
+  #tabs { height: 34px; align-items: flex-end; gap: 2px; overflow: hidden; }
+  #nav { height: 45px; background: #fff; border-top: 1px solid #dcdfe4; }
+  button { height: 30px; min-width: 30px; border: 0; border-radius: 8px; background: transparent; font-size: 16px; cursor: pointer; color: #333; }
   button:hover { background: #e3e6ea; }
-  input { flex: 1; height: 30px; border: 1px solid #d3d7dd; border-radius: 15px; padding: 0 14px; font: inherit; outline: none; background: #fff; }
-  input:focus { border-color: #2563eb; }
+  #exit { font-size: 12px; padding: 0 12px; border: 1px solid #d3d7dd; }
+  #exit:hover { background: #fde8e8; border-color: #e5a3a3; color: #9b1c1c; }
+  input { flex: 1; height: 30px; border: 1px solid #d3d7dd; border-radius: 15px; padding: 0 14px; font: inherit; outline: none; background: #f4f5f7; }
+  input:focus { border-color: #2563eb; background: #fff; }
+  .tab { display: flex; align-items: center; gap: 4px; height: 28px; max-width: 200px; min-width: 60px; padding: 0 4px 0 12px; border-radius: 8px 8px 0 0; font-size: 12px; color: #555; cursor: pointer; }
+  .tab:hover { background: #e3e6ea; }
+  .tab.on { background: #fff; color: #111; }
+  .tab span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1; }
+  .tab button, #plus { height: 20px; min-width: 20px; font-size: 13px; border-radius: 6px; }
 </style>
 </head>
 <body>
-  <button id="back" title="Back">&#8592;</button>
-  <button id="reload" title="Reload">&#8635;</button>
-  <input id="url" placeholder="Your EMR address" spellcheck="false">
+  <div class="row" id="tabs"></div>
+  <div class="row" id="nav">
+    <button id="panel" title="Hide or show the notaBH panel">&#9776;</button>
+    <button id="back" title="Back">&#8592;</button>
+    <button id="reload" title="Reload">&#8635;</button>
+    <input id="url" placeholder="Your EMR address" spellcheck="false">
+    <button id="exit" title="Close notaBH">&#10005; Exit</button>
+  </div>
 <script>
-  const url = document.getElementById('url');
-  document.getElementById('back').onclick = () => window.bar.send('back');
-  document.getElementById('reload').onclick = () => window.bar.send('reload');
+  const url = document.getElementById('url'), tabs = document.getElementById('tabs');
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  ['panel', 'back', 'reload', 'exit'].forEach((id) => { document.getElementById(id).onclick = () => window.bar.send(id); });
   url.onkeydown = (e) => { if (e.key === 'Enter' && url.value.trim()) window.bar.send('go', url.value.trim()); };
-  window.bar.onUrl((u) => { if (document.activeElement !== url) url.value = u === 'about:blank' ? '' : u; });
+  window.bar.onState((s) => {
+    if (document.activeElement !== url) url.value = s.url === 'about:blank' ? '' : s.url;
+    tabs.replaceChildren(...s.tabs.map((t, i) => {
+      const el = mk('div', 'tab' + (t.active ? ' on' : ''));
+      el.title = t.title;
+      el.onclick = () => window.bar.send('tab', i);
+      const x = mk('button', '', '\u00d7');
+      x.title = 'Close tab';
+      x.onclick = (ev) => { ev.stopPropagation(); window.bar.send('close-tab', i); };
+      el.append(mk('span', '', t.title), x);
+      return el;
+    }));
+    const plus = mk('button', '', '+');
+    plus.id = 'plus'; plus.title = 'New tab';
+    plus.onclick = () => window.bar.send('new-tab');
+    tabs.append(plus);
+  });
   window.bar.send('ready');
 </script>
 </body>
