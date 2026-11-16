@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Square, Check, AlertCircle, Loader2, Lightbulb, MousePointer2, Play, ExternalLink, Eye, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { StepShot } from "@/components/StepShot";
 import { useDesktopAgent } from "@/lib/desktopAgent";
 import { useMe } from "@/lib/me";
 import { cn } from "@/lib/utils";
@@ -29,6 +30,7 @@ const Line = ({ item, live }) => {
               <span className="font-medium">{i + 1}. {s.note || s.action}</span>
               {s.where?.at && <span className="text-muted-foreground"> · {s.where.at}{s.where.page ? `, ${s.where.page}` : ""}</span>}
               {s.why && <span className="block text-muted-foreground">Why: {s.why}</span>}
+              {s.shot && <span className="mt-1 block"><StepShot sid={item.id} shot={s.shot} label={s.note} /></span>}
             </li>
           ))}
         </ol>

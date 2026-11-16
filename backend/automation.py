@@ -937,6 +937,8 @@ async def delete_skill(sid: str, m: dict = Depends(pro)):
     if sk.get("published_snapshot") or sk.get("seed"):
         raise HTTPException(409, "Published skills can't be deleted")
     await db.skills.delete_one({"id": sid})
+    from desktop import wipe_shots
+    await wipe_shots(sk)
     await audit(m["user_id"], "skill.delete", sid)
     return {"ok": True}
 

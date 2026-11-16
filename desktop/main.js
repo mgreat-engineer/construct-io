@@ -100,13 +100,13 @@ async function onRec(v, ev) {
   }
   rec.events.push(ev);
   toPanel({ id: 'rec', count: rec.events.length });
-  if (ev.k === 'see' && rec.shots < 30) {
+  if ((ev.k === 'see' || ev.k === 'click') && rec.shots < 40) {
     rec.shots += 1;
     try {
       // The picture taken just before the click shows the control as the worker saw it.
-      const f = rec.frame && rec.frame.v === v && ev.t - rec.frame.t < 4000 ? rec.frame.s : await snap(v);
+      const f = rec.frame && rec.frame.v === v && rec.frame.url === ev.url && ev.t - rec.frame.t < 3000 ? rec.frame.s : await snap(v);
       const box = { x: Math.max(0, Math.min(f.w - 640, ev.x - 320)), y: Math.max(0, Math.min(f.h - 420, ev.y - 210)), width: Math.min(640, f.w), height: Math.min(420, f.h) };
-      Object.assign(ev, { shot: f.img.crop(box).toJPEG(60).toString('base64'), cx: ev.x - box.x, cy: ev.y - box.y });
+      Object.assign(ev, { shot: f.img.crop(box).toJPEG(60).toString('base64'), cx: ev.x - box.x, cy: ev.y - box.y, cw: box.width, ch: box.height });
     } catch { /* no picture for this click */ }
   }
 }
@@ -193,8 +193,9 @@ ipcMain.handle('watch', async (e, on) => {
     rec.timer = setInterval(async () => {
       if (!rec || !alive() || cur.webContents.isDestroyed()) return;
       const v = cur;
-      try { const s = await snap(v); if (rec) rec.frame = { v, t: Date.now(), s }; } catch { /* page busy */ }
-    }, 900);
+      const url = v.webContents.getURL().split('?')[0];
+      try { const s = await snap(v); if (rec && v.webContents.getURL().split('?')[0] === url) rec.frame = { v, url, t: Date.now(), s }; } catch { /* page busy */ }
+    }, 600);
     await Promise.all(tabs.map(recAttach));
     return { title: emr.webContents.getTitle(), url: emr.webContents.getURL() };
   }

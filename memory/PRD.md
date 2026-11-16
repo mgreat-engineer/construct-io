@@ -119,6 +119,14 @@
 - NOT verified: Windows/Mac build, real mouse drag of the divider, production, real EMRs / ICANotes Classic, replay of a picture-screen skill on a real EMR, clicks inside cross-origin iframes during Watch me
 - Known gap: text typed on a picture screen while watching is captured (cannot tell a password box there); only templates or short values are stored, the banner tells workers to sign in before pressing Watch me
 
+## Implemented (2026-06): step pictures for Watch me
+- main.js keeps a frame of the active tab every 600ms while watching (dropped if the page address changed) and attaches a 640x420 crop around each click (DOM clicks and picture-screen clicks, max 40); typed fields get no picture
+- build_skill uploads each crop to object storage `nota/skills/{skill_id}/{step}.jpg` and stores only `shot {n, x%, y%}` on the step; the click that picks a client is turned into find_client and its picture is not kept
+- GET /api/desktop/skills/{sid}/shots/{n}: skill owner or admin only (workers cannot see pictures of admin skills); deleting a skill overwrites its pictures. Pictures of steps removed in the editor stay in storage until the skill is deleted
+- components/StepShot.jsx: thumbnail with a ring on the click point, click to enlarge; shown in the chat skill card and in Skill Studio
+- "Save as skill" from a chat run has no pictures
+- Verified under Xvfb: 3 pictures on a Demo EMR recording, shown in chat card and Skill Studio; owner 200 / other user 404 / after delete 404
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

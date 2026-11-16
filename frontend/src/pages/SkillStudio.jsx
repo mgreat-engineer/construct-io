@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { CloudBrowser } from "@/components/CloudBrowser";
 import { StressPanel, PublishedHistory } from "@/components/SkillExtras";
 import { StatusBadge } from "@/components/StatusBadge";
+import { StepShot } from "@/components/StepShot";
 import { AgentPanel } from "@/pages/BrowserPage";
 import { Card, Empty, Field, PageHead } from "@/pages/_parts";
 import { useApi, errMsg } from "@/lib/api";
@@ -17,7 +18,7 @@ import { useMe } from "@/lib/me";
 const ACTIONS = ["goto", "login", "fill", "click", "select", "check", "upload_signature", "wait_text", "find_client", "check_duplicate", "verify_field", "verify_saved", "see_click", "see_type", "see_key"];
 const KIND = { entry: "Note entry", format: "Note format", summary: "Monthly summary" };
 
-const StepsEditor = ({ steps, onChange, readonly }) => {
+const StepsEditor = ({ steps, onChange, readonly, sid }) => {
   const set = (i, patch) => onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const move = (i, d) => { const a = [...steps]; [a[i], a[i + d]] = [a[i + d], a[i]]; onChange(a); };
   return (
@@ -25,7 +26,7 @@ const StepsEditor = ({ steps, onChange, readonly }) => {
       {steps.map((s, i) => (
         <div key={i} className="rounded-xl border p-3 grid grid-cols-[28px_1fr] gap-2 items-start" data-testid={`step-row-${i}`}>
           <span className="text-xs text-muted-foreground pt-2">{i + 1}</span>
-          <div className="space-y-2">
+          <div className="space-y-2 min-w-0">
             <div className="flex gap-2">
               <Select value={s.action} onValueChange={(v) => set(i, { action: v })} disabled={readonly}>
                 <SelectTrigger className="w-44 h-9" data-testid={`step-action-${i}`}><SelectValue /></SelectTrigger>
@@ -44,6 +45,7 @@ const StepsEditor = ({ steps, onChange, readonly }) => {
                 {["goto", "fill", "select", "wait_text", "verify_field", "see_type", "see_key"].includes(s.action) && <Input className="h-9" placeholder="Value or {{template}}" value={s.value || ""} onChange={(e) => set(i, { value: e.target.value })} readOnly={readonly} data-testid={`step-value-${i}`} />}
               </div>
             )}
+            {s.shot && sid && <StepShot sid={sid} shot={s.shot} label={s.note} />}
             {(s.why !== undefined || s.where) && (
               <div className="space-y-1">
                 <Input className="h-9" placeholder="Why this step is needed" value={s.why || ""} onChange={(e) => set(i, { why: e.target.value })} readOnly={readonly} data-testid={`step-why-${i}`} />
@@ -118,7 +120,7 @@ const SkillEditor = ({ skill, reload }) => {
       )}
       {isEntry ? (
         <div className={`grid gap-6 ${!ro ? "xl:grid-cols-2" : ""}`}>
-          <StepsEditor steps={s.steps || []} onChange={(steps) => setS({ ...s, steps })} readonly={ro} />
+          <StepsEditor steps={s.steps || []} onChange={(steps) => setS({ ...s, steps })} readonly={ro} sid={s.id} />
           {!ro && <div className="space-y-4"><CloudBrowser compact />{testJob && <Card><p className="font-medium mb-3">2 · Test run</p><AgentPanel jobId={testJob} /></Card>}
             {canStress && <StressPanel skill={skill} onStatus={setStressOk} onJob={setTestJob} />}</div>}
         </div>

@@ -6,12 +6,12 @@ import json
 import re
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import automation as A
-from core import DEMO_EMR_KEY, db, now, new_id, pro, require_role, get_object, audit, llm_json, logger, is_demo, decrypt
+from core import APP_NAME, DEMO_EMR_KEY, put_object, db, now, new_id, pro, require_role, get_object, audit, llm_json, logger, is_demo, decrypt
 from browser import site_of, login_url_of, target_of
 
 router = APIRouter(prefix="/api/desktop")
@@ -453,6 +453,10 @@ def spot(e: dict) -> dict:
     return {"page": str(e.get("page") or "")[:80], "x": round(px), "y": round(py), "at": at}
 
 
+def pic(e: dict) -> dict:
+    return {k: e.get(k) for k in ("shot", "cx", "cy", "cw", "ch")} if isinstance(e.get("shot"), str) and len(e["shot"]) < 400_000 else {}
+
+
 def steps_of(events: list[dict]) -> list[dict]:
     steps = [{"action": "goto", "value": "{{emr.login_url}}", "note": "Open the EMR"}]
     for e in events[:200]:
@@ -460,7 +464,7 @@ def steps_of(events: list[dict]) -> list[dict]:
         tgt = target_of(d) if d.get("tag") else ""
         base = {"where": spot(e), "t": e.get("t")}
         if k == "see":
-            steps.append({"action": "see_click", "target": "", "shot": e.get("shot"), "cx": e.get("cx"), "cy": e.get("cy"), **base})
+            steps.append({"action": "see_click", "target": "", **pic(e), **base})
         elif k in ("type", "key"):
             steps.append({"action": f"see_{k}", "value": str(e.get("v") or "")[:3000], "t": e.get("t")})
         elif k == "click":
@@ -469,7 +473,7 @@ def steps_of(events: list[dict]) -> list[dict]:
             if last["action"] == "login" and d.get("type") in ("submit", "button") or not tgt:
                 continue
             act = "check" if d.get("type") == "checkbox" else "click"
-            steps.append({"action": act, "target": tgt, **base})
+            steps.append({"action": act, "target": tgt, **pic(e), **base})
         elif k == "input":
             if d.get("type") == "password":
                 if last["action"] == "fill":
@@ -587,7 +591,7 @@ async def build_skill(body: BuildIn, m: dict = Depends(pro)):
     except Exception:
         logger.exception("teach pass failed")
         raise HTTPException(502, "Couldn't turn that into a skill just now. Try again.")
-    final = []
+    final, sid, saves = [], new_id(), []
     for i, s in enumerate(steps):
         t = tips.get(i, {})
         if t.get("drop"):
@@ -601,14 +605,45 @@ async def build_skill(body: BuildIn, m: dict = Depends(pro)):
             st["value"] = v if "{{" in v or len(v) <= 60 else ""
         if t.get("mark") in ("entered", "signed"):
             st["mark"] = t["mark"]
+        if s.get("shot") and s.get("cw") and s.get("ch") and t.get("role") != "open_client":
+            # A small picture of what was clicked, kept in file storage and shown only to the skill's owner or an admin.
+            try:
+                path = f"{APP_NAME}/skills/{sid}/{i}.jpg"
+                saves.append(run_in_threadpool(put_object, path, base64.b64decode(s["shot"]), "image/jpeg"))
+                st["shot"] = {"n": i, "x": round(100 * s["cx"] / s["cw"]), "y": round(100 * s["cy"] / s["ch"])}
+            except Exception:
+                pass
         if t.get("role") == "open_client" and st["action"] == "click":
             final += [{"action": "find_client", "note": "Match name, date of birth and EMR ID number", "why": st.get("why", "")},
                       {"action": "check_duplicate", "note": "Make sure this note isn't already there"}]
             continue
         final.append(st)
-    sk = {"id": new_id(), "owner": "admin" if m["role"] == "admin" else m["user_id"], "name": str(out.get("name") or "Taught skill")[:80], "kind": "entry",
+    done = await asyncio.gather(*saves, return_exceptions=True)
+    lost = {x["shot"]["n"] for x, r in zip([x for x in final if x.get("shot")], done) if isinstance(r, Exception)}
+    for x in final:
+        if x.get("shot") and x["shot"]["n"] in lost:
+            x.pop("shot")
+    sk = {"id": sid, "owner": "admin" if m["role"] == "admin" else m["user_id"], "name": str(out.get("name") or "Taught skill")[:80], "kind": "entry",
           "emr_key": key, "description": "Taught with Watch me" if body.source == "watch" else "Saved from a chat run", "steps": final, "instructions": "",
           "program": None, "version": 1, "status": "draft", "last_test_passed": False, "test_runs": [], "versions": [], "published_snapshot": None, "created_at": now()}
     await db.skills.insert_one(dict(sk))
     await audit(m["user_id"], "skill.teach", sk["id"], {"source": body.source, "steps": len(final)})
     return {"id": sk["id"], "name": sk["name"], "steps": final}
+
+
+@router.get("/skills/{sid}/shots/{n}")
+async def step_shot(sid: str, n: int, m: dict = Depends(pro)):
+    sk = await A.own_skill(sid, m)
+    if not any((st.get("shot") or {}).get("n") == n for st in sk.get("steps") or []):
+        raise HTTPException(404, "Not found")
+    data, _ = await run_in_threadpool(get_object, f"{APP_NAME}/skills/{sid}/{n}.jpg")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+async def wipe_shots(sk: dict):
+    for st in sk.get("steps") or []:
+        if (st.get("shot") or {}).get("n") is not None:
+            try:
+                await run_in_threadpool(put_object, f"{APP_NAME}/skills/{sk['id']}/{st['shot']['n']}.jpg", b"deleted", "text/plain")
+            except Exception:
+                logger.exception("could not wipe a step picture")

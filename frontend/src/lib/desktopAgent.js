@@ -48,7 +48,7 @@ export function useDesktopAgent() {
     return () => clearInterval(t);
   }, [report]);
 
-  const confirm = (text) => new Promise((res) => { answer.current = res; setAsk({ kind: "confirm", text }); });
+  const confirm = useCallback((text) => new Promise((res) => { answer.current = res; setAsk({ kind: "confirm", text }); }), [setAsk]);
   const reply = (yes) => {
     const kind = ask?.kind;
     setAsk(null);
@@ -107,7 +107,7 @@ export function useDesktopAgent() {
       if (status === "verified") push("ok", `${jb.client.first_name} ${jb.client.last_name}: entered, signed and verified`);
     }
     return start;
-  }, [api, push, report, setAsk]);
+  }, [api, push, report, confirm]);
 
   const run = useCallback(async (fn) => {
     if (working.current) return;
