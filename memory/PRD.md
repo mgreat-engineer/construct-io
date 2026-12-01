@@ -127,6 +127,12 @@
 - "Save as skill" from a chat run has no pictures
 - Verified under Xvfb: 3 pictures on a Demo EMR recording, shown in chat card and Skill Studio; owner 200 / other user 404 / after delete 404
 
+## Implemented (2026-06): desktop auto-update (Windows)
+- electron-updater in desktop/main.js: when packaged on Windows, checks on start and every 3h, downloads in the background, installs silently on quit/next launch. Panel menu "Check for updates" (IPC `update`) checks now and, if an update is downloaded, restarts to install (refused while a note/recording is running)
+- CI (.github/workflows/desktop.yml): version = 0.3.<run_number>; generic update feed = https://github.com/<repo>/releases/download/desktop-latest (latest.yml + blockmap uploaded to the fixed release). Requires a PUBLIC repo; a private repo makes the check fail quietly
+- Mac: no auto-update (needs Apple signing + zip target). Unsigned Windows builds still trigger SmartScreen on the first manual install
+- NOT verified: nothing about updating can be tested in the Linux pod; first real check is on the user's PC after two builds
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

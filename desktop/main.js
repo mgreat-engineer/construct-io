@@ -2,6 +2,7 @@ const { app, BaseWindow, WebContentsView, ipcMain, shell } = require('electron')
 const path = require('path');
 const { Runner, observe, agentJob } = require('./executor.js');
 const REC = require('./recorder.js');
+const { autoUpdater } = require('electron-updater');
 
 const APP_URL = (process.env.NOTABH_URL || 'https://notabh.com').replace(/\/$/, '');
 const BAR_H = 80;
@@ -208,6 +209,36 @@ ipcMain.handle('watch', async (e, on) => {
 });
 ipcMain.handle('version', () => app.getVersion());
 
+// Updates download in the background and are applied the next time notaBH is opened (Windows).
+let updateReady = '';
+const canUpdate = () => app.isPackaged && process.platform === 'win32';
+function watchUpdates() {
+  if (!canUpdate()) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', (info) => { updateReady = info.version; });
+  autoUpdater.on('error', () => {});
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 3 * 60 * 60 * 1000);
+}
+ipcMain.handle('update', async (e) => {
+  if (!fromApp(e)) throw new Error('Not allowed');
+  if (!canUpdate()) return { state: 'manual', version: app.getVersion() };
+  if (updateReady) {
+    if (runner || agent || rec) return { state: 'busy', version: updateReady };
+    setImmediate(() => autoUpdater.quitAndInstall(true, true));
+    return { state: 'restarting', version: updateReady };
+  }
+  try {
+    const r = await autoUpdater.checkForUpdates();
+    const newer = r && r.updateInfo && r.updateInfo.version !== app.getVersion();
+    return { state: newer ? 'downloading' : 'current', version: newer ? r.updateInfo.version : app.getVersion() };
+  } catch {
+    return { state: 'failed', version: app.getVersion() };
+  }
+});
+
 ipcMain.on('bar', (e, what, arg) => {
   if (e.sender === grip.webContents) {
     if (what === 'drag' && typeof arg === 'number') { const b = win.getContentBounds(); ratio = Math.min(0.6, Math.max(0.15, (arg - b.x) / b.width)); layout(); }
@@ -228,5 +259,5 @@ ipcMain.on('bar', (e, what, arg) => {
   else if (what === 'ready') tellBar();
 });
 
-app.whenReady().then(create);
+app.whenReady().then(() => { create(); watchUpdates(); });
 app.on('window-all-closed', () => app.quit());

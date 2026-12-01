@@ -16,9 +16,46 @@
   "build": {
     "appId": "com.notabh.desktop",
     "productName": "notaBH",
-    "files": ["main.js", "executor.js", "pagelib.js", "preload.js", "recorder.js", "toolbar.html", "grip.html", "toolbar-preload.js"],
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "artifactName": "notaBH-Setup.${ext}" },
-    "nsis": { "oneClick": true, "perMachine": false },
-    "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }], "artifactName": "notaBH.${ext}", "identity": "-", "category": "public.app-category.medical" }
+    "files": [
+      "main.js",
+      "executor.js",
+      "pagelib.js",
+      "preload.js",
+      "recorder.js",
+      "toolbar.html",
+      "grip.html",
+      "toolbar-preload.js"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "notaBH-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "artifactName": "notaBH.${ext}",
+      "identity": "-",
+      "category": "public.app-category.medical"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.3.9"
   }
 }

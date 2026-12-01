@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('notabhDesktop', {
   workspace: (open) => ipcRenderer.invoke('workspace', open),
   openApp: (to) => ipcRenderer.invoke('open-app', to),
   watch: (on) => ipcRenderer.invoke('watch', on),
+  update: () => ipcRenderer.invoke('update'),
   version: () => ipcRenderer.invoke('version'),
   onEvent: (cb) => {
     const fn = (_e, ev) => cb(ev);

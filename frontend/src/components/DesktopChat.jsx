@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Check, AlertCircle, Loader2, Lightbulb, MousePointer2, Play, ExternalLink, Eye, Sparkles } from "lucide-react";
+import { ArrowUp, Square, Check, AlertCircle, Loader2, Lightbulb, MousePointer2, Play, ExternalLink, RefreshCw, Eye, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { StepShot } from "@/components/StepShot";
@@ -50,7 +50,7 @@ const Line = ({ item, live }) => {
 
 export const DesktopChat = () => {
   const { me } = useMe();
-  const { items, busy, job, waiting, ask, reply, stop, send, test, watching, watch, stopWatch, saveable, saveRun } = useDesktopAgent();
+  const { update, items, busy, job, waiting, ask, reply, stop, send, test, watching, watch, stopWatch, saveable, saveRun } = useDesktopAgent();
   const [q, setQ] = useState("");
   const end = useRef(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [items, busy, ask]);
@@ -70,6 +70,7 @@ export const DesktopChat = () => {
             <DropdownMenuContent align="end">
               {agencies.map((a) => <DropdownMenuItem key={a.id} onClick={() => window.notabhDesktop.openEmr(a.emr_login_url)} data-testid={`desktop-open-emr-${a.id}`}><ExternalLink className="h-3.5 w-3.5 mr-2" />Open {a.emr_name || a.name}</DropdownMenuItem>)}
               <DropdownMenuItem disabled={busy || !!watching} onClick={test} data-testid="desktop-test-btn"><Play className="h-3.5 w-3.5 mr-2" />Run a test note on the Demo EMR</DropdownMenuItem>
+              <DropdownMenuItem onClick={update} data-testid="desktop-update-btn"><RefreshCw className="h-3.5 w-3.5 mr-2" />Check for updates</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

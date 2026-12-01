@@ -171,5 +171,15 @@ export function useDesktopAgent() {
   };
   const test = async () => { try { await api.post("/desktop/test"); tick(); } catch (e) { push("error", errMsg(e)); } };
 
-  return { items, busy, job, waiting, ask, reply, stop, send, test, watching, watch, stopWatch, saveable, saveRun };
+  const update = async () => {
+    try {
+      const r = await bridge().update();
+      const text = { restarting: `Restarting to install version ${r.version}…`, downloading: `Version ${r.version} is downloading. Choose Check for updates again in a minute to install it.`,
+        current: `You have the latest version (${r.version}).`, busy: "An update is ready. Finish the current note first, then check again.",
+        manual: "Automatic updates work in the installed Windows app. On Mac, download the new version from notabh.com/desktop.", failed: "Couldn't check for updates just now. Try again later." }[r.state];
+      push(r.state === "failed" ? "error" : "info", text);
+    } catch (e) { push("error", errMsg(e)); }
+  };
+
+  return { update, items, busy, job, waiting, ask, reply, stop, send, test, watching, watch, stopWatch, saveable, saveRun };
 }
