@@ -399,7 +399,9 @@ async function observe(wc) {
   if (s.visual) {
     await r.js(`(() => { const c = document.querySelector('[data-notabh-cursor]'); if (c) c.remove(); })()`);
     const img = await wc.capturePage();
-    s.shot = img.resize({ width: s.size[0], height: s.size[1] }).toJPEG(72).toString('base64');
+    // Full sharpness (up to 2400px wide) so small menu text can be read when the server zooms in; clicks still use page coordinates (s.size).
+    const full = img.getSize();
+    s.shot = (full.width > 2400 ? img.resize({ width: 2400 }) : img).toJPEG(85).toString('base64');
   }
   return s;
 }

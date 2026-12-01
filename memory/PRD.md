@@ -159,6 +159,13 @@
 - main.js `update` now returns reason (no-address | not-found | offline | other) + detail, and the panel shows a message per reason. Needs a new build installed by hand to see it. iteration_14: 37/37 backend, web checks pass; update bug itself not verifiable
 - Open findings from iteration_14 (not fixed): delete dialog stays open after 409; skill_builds rows stay "working" if the server restarts mid-build; 409 has no client count
 
+## Fixed (2026-12): wrong clicks on picture screens (ICANotes Classic "Case Management")
+- Cause: one full-screen screenshot -> model point -> click, with no close look; on dense menus the point landed on a neighbouring item
+- desktop.py `aim()`: before every click_at the server (1) crops 560x400 around the chosen point, enlarges 2x and has the vision model find the control's box, (2) crops tighter (3x) with the box outlined in red and reads back the text, (3) clicks the box centre only if the text matches the wanted label (same_label), else returns feedback with nearby labels so the agent re-aims. Delete-type check also runs on the text read back. Image work runs in the threadpool. Model coords are now taken in real picture pixels and scaled to page coords
+- Desktop executor now sends the screenshot at full sharpness (up to 2400px, q85); server handles old (page-size) and new pictures, so the fix works after Re-publish without a new desktop build
+- Verified under Xvfb on a dense Windows-style canvas mock (11px labels, 24px rows, look-alike names): 15/15 correct, 7-13s per click (2 extra vision calls). NOT verified on real ICANotes Classic
+- Not built yet: cloud-only version (needs paid Browserbase; agent/vision loop is only wired to Desktop)
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

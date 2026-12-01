@@ -229,6 +229,70 @@ async def vision_json(system: str, prompt: str, shot: str) -> dict:
     return json.loads(mt.group(0) if mt else raw)
 
 
+def zoom(shot: str, size: list[int], x: float, y: float, w: int, h: int, k: int, box=None):
+    """Cut the part of the screenshot around a point and enlarge it. Returns (jpeg base64, left, top) in screen pixels."""
+    import io
+    from PIL import Image, ImageDraw
+    img = Image.open(io.BytesIO(base64.b64decode(shot))).convert("RGB")
+    sx, sy = img.width / size[0], img.height / size[1]
+    w, h = min(w, size[0]), min(h, size[1])
+    left, top = max(0, min(size[0] - w, x - w / 2)), max(0, min(size[1] - h, y - h / 2))
+    part = img.crop((round(left * sx), round(top * sy), round((left + w) * sx), round((top + h) * sy))).resize((w * k, h * k), Image.LANCZOS)
+    if box:
+        d = ImageDraw.Draw(part)
+        d.rectangle([(box[0] - left) * k - 4, (box[1] - top) * k - 4, (box[2] - left) * k + 4, (box[3] - top) * k + 4], outline=(255, 0, 0), width=3)
+    out = io.BytesIO()
+    part.save(out, "JPEG", quality=92)
+    return base64.b64encode(out.getvalue()).decode(), left, top
+
+
+def shot_size(shot: str):
+    import io
+    from PIL import Image
+    return Image.open(io.BytesIO(base64.b64decode(shot))).size
+
+
+def same_label(want: str, got: str) -> bool:
+    from difflib import SequenceMatcher
+    a, b = re.sub(r"[^a-z0-9]+", " ", want.lower()).strip(), re.sub(r"[^a-z0-9]+", " ", got.lower()).strip()
+    if len(a) < 3 or not b:
+        return True  # an icon or unlabelled control: nothing to compare
+    return a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
+async def aim(shot: str, size: list[int], x: float, y: float, label: str, purpose: str) -> dict:
+    """Two close looks before a click on a picture screen: find the control in a zoomed view, then read back what is at the final point."""
+    W, H, K = 560, 400, 2
+    try:
+        pic, left, top = await run_in_threadpool(zoom, shot, size, x, y, W, H, K)
+        w, h = min(W, size[0]) * K, min(H, size[1]) * K
+        found = await vision_json(
+            "You locate one control in an enlarged part of an EMR screen. Be exact: neighbouring rows and buttons often look alike.",
+            f"This picture is {w}x{h} pixels. Find this control: \"{label}\"" + (f" (wanted for: {purpose[:160]})" if purpose else "") + ". "
+            'Return {"found": true or false, "text": "the exact visible text of that control", "box": [left, top, right, bottom], '
+            '"others": ["visible text of up to 12 other controls in the picture"]}. The box is in pixels of this picture and tightly surrounds the control. '
+            "found is true only if that exact control is visible here. Never return a neighbouring control with different text.", pic)
+        others = ", ".join(str(o)[:40] for o in (found.get("others") or [])[:12]) or "none readable"
+        box = found.get("box") or []
+        if not found.get("found") or len(box) != 4 or not all(isinstance(v, (int, float)) for v in box) or not (0 <= box[0] < box[2] <= w and 0 <= box[1] < box[3] <= h):
+            return {"ok": False, "why": f"\"{label}\" is not at {round(x)},{round(y)}. Controls near that point: {others}. Look at the screenshot again and give the right point"}
+        real = [left + box[0] / K, top + box[1] / K, left + box[2] / K, top + box[3] / K]
+        cx, cy = (real[0] + real[2]) / 2, (real[1] + real[3]) / 2
+        # Read back what the click will land on, from a tighter view with the target outlined.
+        pic2, _, _ = await run_in_threadpool(zoom, shot, size, cx, cy, 300, 200, 3, real)
+        seen = await vision_json("You read controls on an enlarged part of an EMR screen.",
+                                 'One control is outlined with a red rectangle. Return {"text": "the exact visible text inside the red rectangle, or a short description if it has no text"}.', pic2)
+        text = str(seen.get("text") or "").strip()
+        if not same_label(label, text):
+            return {"ok": False, "why": f"that point is on \"{text[:50]}\", not \"{label}\". Controls near it: {others}. Look again and give the right point"}
+        return {"ok": True, "x": round(cx), "y": round(cy), "text": text or str(found.get("text") or "")}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("aim failed")
+        return {"ok": False, "why": "could not confirm what is at that point; look at the screenshot again"}
+
+
 class Screen(BaseModel):
     title: str = ""
     url: str = ""
@@ -340,7 +404,8 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
             if len(sc.shot) > 4_000_000:
                 raise HTTPException(413, "The screen picture is too large")
             who = (system.split(". Each turn")[0] + ".")
-            vsys = VISION_SYS.format(who=who, w=sc.size[0], h=sc.size[1], extra=VISION_JOB if job else VISION_CHAT,
+            iw, ih = await run_in_threadpool(shot_size, sc.shot)
+            vsys = VISION_SYS.format(who=who, w=iw, h=ih, extra=VISION_JOB if job else VISION_CHAT,
                                      login="" if job else "Set 'agency' to the number of the agency whose saved login to use, from 'Worker's agencies'.",
                                      rules=VISION_JOB_RULES if job else "Type only short values the worker gave you; never write note text yourself.")
             out = await vision_json(vsys, prompt.split("Screen title:")[0] + f"Screen address: {sc.url[:120]}\nThe screenshot is attached.", sc.shot)
@@ -398,11 +463,19 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
                 x, y = float(out.get("x")), float(out.get("y"))
             except (TypeError, ValueError):
                 return no("give x and y")
-            if not (0 <= x <= sc.size[0] and 0 <= y <= sc.size[1]):
+            if not (0 <= x <= iw and 0 <= y <= ih):
                 return no("coordinates are outside the screenshot")
+            x, y = x * sc.size[0] / iw, y * sc.size[1] / ih  # picture pixels -> page coordinates
             if DANGER.search(label):
                 return no("that control could remove or discard a record")
-            return go({"action": "click_at", "x": x, "y": y, "name": label, "double": bool(out.get("double")), "commits": bool(out.get("commits"))})
+            # Look closely before clicking: zoom in on the chosen spot, find the control there, then read back what the click will land on.
+            hit = await aim(sc.shot, sc.size, x, y, label, say)
+            if not hit["ok"]:
+                return no(hit["why"])
+            if DANGER.search(hit["text"]):
+                return no("that control could remove or discard a record")
+            return go({"action": "click_at", "x": hit["x"], "y": hit["y"], "name": (hit["text"] or label)[:60], "double": bool(out.get("double")),
+                       "commits": bool(out.get("commits"))})
         if a == "type":
             if "{{" in raw and not job:
                 return no("no note is being entered; use send_note")
@@ -431,7 +504,9 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
                 act["ask"] = f"Type your saved {name} password into this page ({urlparse(sc.url).hostname or 'this page'})? It is not the address saved for that agency."
             return go(act)
         if a in ("key", "scroll", "wait"):
-            return go({"action": a, "value": raw, "x": out.get("x"), "y": out.get("y")})
+            px, py = out.get("x"), out.get("y")
+            ok = isinstance(px, (int, float)) and isinstance(py, (int, float))
+            return go({"action": a, "value": raw, "x": px * sc.size[0] / iw if ok else None, "y": py * sc.size[1] / ih if ok else None})
         return no("on a picture screen use click_at, type, key, scroll, wait or goto")
     if a == "login":
         if job:
