@@ -18,11 +18,36 @@ module.exports = `(() => {
     select: 'select', check: 'input[type=checkbox],input[type=radio]', upload: 'input[type=file]',
   };
   let cur = null;
+  // Anything that sits on top of the page: dialogs, calendars, time pickers, drop-down lists, menus.
+  const POP = 'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true],.modal.show,.modal.in,.ui-dialog,.ui-datepicker,.ui-timepicker-wrapper,.flatpickr-calendar.open,.react-datepicker,.datepicker-dropdown,.bootstrap-datetimepicker-widget,.daterangepicker,.MuiPopover-root,.MuiDialog-root,.k-animation-container,.cdk-overlay-pane,.ant-picker-dropdown,.ant-modal,.ant-select-dropdown,.select2-dropdown,.swal2-popup,[role=listbox],[role=menu]';
+  const CTL = 'a,button,input,select,textarea,summary,[role=button],[role=option],[role=menuitem],[role=gridcell],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=link],[role=treeitem],td[data-date],td[data-day],td.day,li[data-value],[onclick],[contenteditable=""],[contenteditable=true]';
+  const pops = () => [...document.querySelectorAll(POP)].filter(vis);
+  const p2 = (n) => String(n).padStart(2, '0');
+  // Date and time boxes only accept their own format; whatever format the value came in, it is converted.
+  const fmt = (e, v) => {
+    const s = String(v == null ? '' : v).trim(), t = e.type;
+    const d = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})/), u = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})/);
+    const iso = d ? d[1] + '-' + p2(d[2]) + '-' + p2(d[3]) : u ? u[3] + '-' + p2(u[1]) + '-' + p2(u[2]) : '';
+    const tm = s.match(/(\\d{1,2}):(\\d{2})(?::\\d{2})?\\s*([ap])?/i);
+    let hm = '';
+    if (tm) { let h = +tm[1] % (tm[3] ? 12 : 24); if (tm[3] && tm[3].toLowerCase() === 'p') h += 12; hm = p2(h) + ':' + tm[2]; }
+    if (t === 'date') return iso || s;
+    if (t === 'time') return hm || s;
+    if (t === 'datetime-local') return iso && hm ? iso + 'T' + hm : s;
+    if (t === 'month') return iso ? iso.slice(0, 7) : s;
+    return s;
+  };
   const nb = window.__nb = {
     el: null,
     els: [],
+    popup() { return pops().map((e) => (e.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean).join(' | ').slice(0, 700); },
+    want(v) { return nb.el ? fmt(nb.el, v) : String(v); },
     scan() {
-      nb.els = [...document.querySelectorAll('a,button,input,select,textarea,[role=button]')].filter((e) => e.type !== 'hidden' && (e.type === 'file' || vis(e))).slice(0, 160);
+      const top = pops();
+      const inPop = (e) => top.some((p) => p === e || p.contains(e));
+      const all = [...document.querySelectorAll(CTL)].filter((e) => e.type !== 'hidden' && (e.type === 'file' || vis(e)));
+      // Controls inside an open popup come first: they are what can be used right now.
+      nb.els = all.filter(inPop).concat(all.filter((e) => !inPop(e))).slice(0, 160);
       return nb.els.map((e, i) => {
         let l = '';
         if (e.id) { const x = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (x) l = x.innerText.trim(); }
@@ -37,6 +62,9 @@ module.exports = `(() => {
           if (!['checkbox', 'radio'].includes(e.type)) o.value = (e.tagName === 'SELECT' ? (e.selectedOptions[0] || {}).text || '' : e.value || '').slice(0, 160);
         }
         if (e.readOnly || e.disabled) o.readonly = true;
+        if (inPop(e)) o.popup = true;
+        if (e.isContentEditable) { o.type = 'editor'; o.text = ''; o.value = (e.innerText || '').slice(0, 160); o.filled = !!o.value.trim(); }
+        if (['date', 'time', 'datetime-local', 'month'].includes(e.type)) o.format = { date: 'YYYY-MM-DD', time: 'HH:MM (24h)', 'datetime-local': 'YYYY-MM-DD HH:MM', month: 'YYYY-MM' }[e.type];
         return o;
       });
     },
@@ -68,10 +96,17 @@ module.exports = `(() => {
       const xs = [Math.min(r.width / 2, 140), r.width / 2, r.width * 0.25, r.width * 0.75], ys = [r.height / 2, r.height * 0.3, r.height * 0.7];
       let x = r.left + xs[0], y = r.top + ys[0];
       search: for (const dy of ys) for (const dx of xs) if (mine(r.left + dx, r.top + dy)) { x = r.left + dx; y = r.top + dy; break search; }
-      return { x: Math.round(x), y: Math.round(y), tag: nb.el.tagName, type: nb.el.type || '' };
+      return { x: Math.round(x), y: Math.round(y), tag: nb.el.tagName, type: nb.el.type || '', editable: !!nb.el.isContentEditable };
     },
     set(v) {
       const e = nb.el;
+      if (e.isContentEditable) {
+        e.focus();
+        document.execCommand('selectAll', false, null);
+        document.execCommand('insertText', false, String(v));
+        return e.innerText;
+      }
+      v = fmt(e, v);
       const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       e.focus();
       Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, v);

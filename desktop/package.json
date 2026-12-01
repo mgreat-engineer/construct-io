@@ -22,6 +22,7 @@
       "pagelib.js",
       "preload.js",
       "recorder.js",
+      "auto.js",
       "toolbar.html",
       "grip.html",
       "toolbar-preload.js"

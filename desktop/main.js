@@ -1,7 +1,9 @@
-const { app, BaseWindow, WebContentsView, ipcMain, shell } = require('electron');
+const { app, BaseWindow, WebContentsView, ipcMain, shell, session } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { Runner, observe, agentJob } = require('./executor.js');
 const REC = require('./recorder.js');
+const AUTO = require('./auto.js');
 const { autoUpdater } = require('electron-updater');
 
 const APP_URL = (process.env.NOTABH_URL || 'https://notabh.com').replace(/\/$/, '');
@@ -84,6 +86,59 @@ function closeTab(v) {
   else tellBar();
 }
 
+// ---- Agent mode: while the agent works, nothing the EMR pops up may freeze it (message boxes, print windows, "choose a file" windows, leave-page questions) ----
+let autoOn = false, autoTimer = null;
+const downloads = [];
+async function autoAttach(v) {
+  const d = v.webContents.debugger;
+  try {
+    if (!d.isAttached()) d.attach('1.3');
+    await d.sendCommand('Page.enable');
+    if (!v.autoScript) v.autoScript = (await d.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: AUTO })).identifier;
+    await d.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true });
+    for (const fr of v.webContents.mainFrame.framesInSubtree) fr.executeJavaScript(AUTO, true).catch(() => {});
+  } catch { /* the page is navigating; the script is added on the next load */ }
+}
+async function autoDetach(v) {
+  const d = v.webContents.debugger;
+  v.chooser = null;
+  try {
+    if (v.autoScript) await d.sendCommand('Page.removeScriptToEvaluateOnNewDocument', { identifier: v.autoScript });
+    v.autoScript = null;
+    await d.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false });
+    for (const fr of v.webContents.mainFrame.framesInSubtree) fr.executeJavaScript('if (window.__nbAutoOn) window.__nbAutoOn = false', true).catch(() => {});
+  } catch { /* tab is gone */ }
+}
+// Called whenever the agent looks or acts; agent mode ends by itself 90 seconds after the agent's last move, giving the EMR back to the worker.
+async function touch() {
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(function off() {
+    if (runner || agent) { autoTimer = setTimeout(off, 30000); return; }
+    autoOn = false;
+    tabs.forEach(autoDetach);
+  }, 90000);
+  if (autoOn) return;
+  autoOn = true;
+  await Promise.all(tabs.map(autoAttach));
+}
+
+function watchDownloads() {
+  // Files the EMR downloads are saved straight into the Downloads folder instead of stopping on a "Save as" window.
+  session.fromPartition('persist:emr').on('will-download', (_e, item) => {
+    const dir = app.getPath('downloads');
+    const name = item.getFilename() || 'download';
+    const dot = name.lastIndexOf('.');
+    let file = path.join(dir, name);
+    for (let n = 1; fs.existsSync(file); n++) file = path.join(dir, dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`);
+    item.setSavePath(file);
+    item.once('done', (_ev, state) => {
+      const ok = state === 'completed';
+      downloads.push(`${path.basename(file)}: ${ok ? 'saved to the Downloads folder' : 'download did not finish'}`);
+      toPanel({ id: 'agent', level: ok ? 'info' : 'error', msg: ok ? `Downloaded “${path.basename(file)}” to your Downloads folder` : `The download of “${name}” did not finish` });
+    });
+  });
+}
+
 // ---- Watch me: every click and entry the worker makes in the EMR is noted (what, where on screen, which page) ----
 async function recAttach(v) {
   const d = v.webContents.debugger;
@@ -138,17 +193,26 @@ function newTab(options) {
   const v = new WebContentsView(options && options.webContents ? { webContents: options.webContents } : { webPreferences: EMR_PREFS });
   const w = v.webContents;
   // Windows the EMR opens itself (ICANotes Classic charts) become tabs here, up to three.
-  w.setWindowOpenHandler(() => (tabs.length >= MAX_TABS ? { action: 'deny' } : { action: 'allow', createWindow: (o) => newTab(o).webContents }));
+  w.setWindowOpenHandler(() => {
+    // While the agent works, a new EMR window is never refused: the oldest other tab makes room for it.
+    if (tabs.length >= MAX_TABS && autoOn) closeTab(tabs.find((t) => t !== cur && t !== v) || tabs[0]);
+    return tabs.length >= MAX_TABS ? { action: 'deny' } : { action: 'allow', createWindow: (o) => newTab(o).webContents };
+  });
+  // "Leave this page?" questions would silently keep the agent on the old page.
+  w.on('will-prevent-unload', (e) => { if (autoOn) e.preventDefault(); });
   ['did-navigate', 'did-navigate-in-page', 'page-title-updated'].forEach((ev) => w.on(ev, tellBar));
   w.on('destroyed', () => closeTab(v));
   w.on('did-finish-load', () => { if (!runner && !agent) fit(v); });
   w.on('zoom-changed', (_e, dir) => { if (v === cur) zoomBy(dir === 'in' ? 0.1 : -0.1); });
   w.debugger.on('message', (_e, method, params) => {
     if (method === 'Runtime.bindingCalled' && params.name === '__nbRec') { try { onRec(v, JSON.parse(params.payload)); } catch { /* not ours */ } }
+    if (method === 'Page.fileChooserOpened') v.chooser = params.backendNodeId || null;
+    if (method === 'Page.javascriptDialogOpening' && autoOn) w.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: !/delete|remove|discard|void|archive/i.test(params.message || '') }).catch(() => {});
   });
   tabs.push(v);
   win.contentView.addChildView(v);
   if (rec) recAttach(v);
+  if (autoOn) autoAttach(v);
   select(v);
   return v;
 }
@@ -181,6 +245,7 @@ ipcMain.handle('run-job', async (e, job) => {
   if (!fromApp(e)) throw new Error('Not allowed');
   if (runner || agent || rec) throw new Error('Already working on a note');
   const emit = (ev) => toPanel({ id: job.id, ...ev });
+  await touch();
   runner = new Runner(emr.webContents, job, emit, { waitContinue: () => new Promise((r) => { resume = r; }) });
   try {
     return await runner.run();
@@ -189,13 +254,38 @@ ipcMain.handle('run-job', async (e, job) => {
     resume = null;
   }
 });
-ipcMain.handle('observe', (e) => { if (!fromApp(e)) throw new Error('Not allowed'); return observe(emr.webContents); });
+ipcMain.handle('observe', async (e) => {
+  if (!fromApp(e)) throw new Error('Not allowed');
+  await touch();
+  const s = await observe(emr.webContents);
+  s.tabs = tabs.map((t) => ({ title: (t.webContents.getTitle() || 'New tab').slice(0, 60), active: t === cur }));
+  s.chooser = !!cur.chooser;
+  s.downloads = downloads.splice(0);
+  return s;
+});
 ipcMain.handle('act', async (e, a) => {
   if (!fromApp(e)) throw new Error('Not allowed');
   if (runner || agent || rec) throw new Error('Already working');
+  await touch();
+  if (a.action === 'switch_tab') {
+    if (!tabs[a.index]) return { ok: false, msg: 'FAILED, there is no such tab' };
+    select(tabs[a.index]);
+    return { ok: true, msg: `now on the tab “${(cur.webContents.getTitle() || 'New tab').slice(0, 40)}”` };
+  }
+  if (a.action === 'close_tab') {
+    if (tabs.length < 2) return { ok: false, msg: 'refused: this is the only tab' };
+    closeTab(cur);
+    return { ok: true, msg: `closed it; now on the tab “${(cur.webContents.getTitle() || 'New tab').slice(0, 40)}”` };
+  }
+  const view = cur, had = view.chooser, count = tabs.length;
   agent = new Runner(emr.webContents, agentJob(a), (ev) => toPanel({ id: 'agent', ...ev }), { waitContinue: () => new Promise((r) => { resume = r; }) });
+  agent.chooser = a.action === 'upload_signature' ? view.chooser : null;
   try {
-    return await agent.act(a);
+    const res = await agent.act(a);
+    if (res.used === 'chooser') view.chooser = null;
+    else if (view.chooser && view.chooser !== had && res.msg) res.msg += '. A "choose a file" window opened: use upload_signature to attach the saved signature';
+    if (tabs.length > count && res.msg) res.msg += `. A new window opened as the tab “${(cur.webContents.getTitle() || 'New tab').slice(0, 40)}”; you are on it now`;
+    return res;
   } finally {
     agent = null;
     resume = null;
@@ -288,5 +378,5 @@ ipcMain.on('bar', (e, what, arg) => {
   else if (what === 'ready') tellBar();
 });
 
-app.whenReady().then(() => { create(); watchUpdates(); });
+app.whenReady().then(() => { create(); watchDownloads(); watchUpdates(); });
 app.on('window-all-closed', () => app.quit());

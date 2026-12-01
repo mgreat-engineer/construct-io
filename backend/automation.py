@@ -122,6 +122,11 @@ def us(d):
     return f"{m}/{dd}/{y}"
 
 
+def t12(t):
+    h, m = t.split(":")[:2]
+    return f"{(int(h) + 11) % 12 + 1}:{m} {'PM' if int(h) >= 12 else 'AM'}"
+
+
 def norm(s):
     return re.sub(r"\s+", " ", s or "").strip()
 
@@ -377,7 +382,7 @@ async def build_ctx(job):
         stt = f"{8 + (h >> 4) % 9:02d}:{(h >> 8) % 12 * 5:02d}"
         client = {"first_name": "Jordan", "last_name": "Testcase", "dob": "1990-04-12",
                   "emr_id": "MRN-000000" if job.get("scenario") == "wrong_client" else mrn("t-jordan")}
-        note = {"service_date": d, "service_date_us": us(d), "start_time": stt, "end_time": f"{int(stt[:2]) + 1:02d}{stt[2:]}", "type_label": "PRP Progress Note",
+        note = {"service_date": d, "service_date_us": us(d), "start_time": stt, "end_time": f"{int(stt[:2]) + 1:02d}{stt[2:]}", "start_time_12": t12(stt), "end_time_12": t12(f"{int(stt[:2]) + 1:02d}{stt[2:]}"), "type_label": "PRP Progress Note",
                 "text": f"Skill test entry {job['id'][:8]}. Fictional content for testing only. Writer met with client to practice coping skills."}
         u = await db.users.find_one({"user_id": job["user_id"]})
         return {"emr": login, "client": client, "note": note}, u
@@ -389,7 +394,7 @@ async def build_ctx(job):
     text = v["text"] if v else n["text"]
     ctx = {"emr": {"login_url": login_url, "username": a.get("emr_username", ""), "password": decrypt(a["emr_password_enc"]) if a.get("emr_password_enc") else ""},
            "client": {"first_name": c["first_name"], "last_name": c["last_name"], "dob": c["dob"], "emr_id": c.get("emr_id", "")},
-           "note": {"service_date": n["service_date"], "service_date_us": us(n["service_date"]), "start_time": n["start"], "end_time": n["end"], "text": text,
+           "note": {"service_date": n["service_date"], "service_date_us": us(n["service_date"]), "start_time": n["start"], "end_time": n["end"], "start_time_12": t12(n["start"]), "end_time_12": t12(n["end"]), "text": text,
                     "type_label": "Monthly Summary" if n["kind"] == "summary" else "PRP Progress Note"}}
     return ctx, u
 

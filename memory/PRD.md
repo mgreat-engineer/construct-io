@@ -212,6 +212,14 @@
 - desktopAgent.js: find_client "not found"/"ID doesn't match" is no longer fatal (2 recoveries): agent searches the EMR itself then chart_open
 - Checks: backend/tests/identity_check.py, heal_check.py. NOT checked on real ICANotes
 
+## Implemented (2026-12): popups, date/time, files (desktop app change -> needs a new desktop build)
+- desktop/auto.js + main.js agent mode (on at every observe/act/run, off 90s after the agent's last move): alert/confirm/prompt/print answered and recorded (confirm = OK unless the text says delete/remove/discard/void/archive), "leave page?" allowed, file-chooser windows intercepted (Page.setInterceptFileChooserDialog) and filled with the saved signature via upload_signature, new EMR windows never refused (oldest other tab closed at the 3-tab limit)
+- Downloads (always): saved to the Downloads folder without a Save-as window; reported in chat and to the agent
+- pagelib.js: scan lists popup controls first (popup:true) and now includes calendar cells, options, menu items, tabs, custom checkboxes, onclick elements and rich-text editors; popup() text; date/time/datetime-local/month inputs get their value converted to the native format; rich-text editors can be filled
+- executor.js: fill reads the field back and reports it; a box that ignores the value is typed with real key presses; SelectAll key; observe returns popup, dialogs; main adds tabs, chooser, downloads
+- Server (desktop.py): Screen has popup/dialogs/tabs/chooser/downloads; POPUPS guidance in both prompts; new actions for normal pages: key, wait, scroll, switch_tab, close_tab; picture-screen prompt has date/time and popup rules; templates {{note.start_time_12}}/{{note.end_time_12}}
+- Checked in Electron on Linux with desktop/test_popups.py against desktop/testpage (all 11 cases pass) and backend/tests/popup_actions_check.py. NOT checked: Windows build, real EMRs, popups inside embedded frames (their controls are still not listed), uploading files other than the signature
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

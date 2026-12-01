@@ -1,0 +1,31 @@
+<!doctype html><html><head><title>Popup test EMR</title><style>
+#cal,#modal{position:fixed;background:#fff;border:1px solid #333;padding:10px;z-index:9}#cal{top:120px;left:300px}#modal{top:60px;left:60px;width:300px}
+td.day{cursor:pointer;padding:4px}</style></head><body>
+<h1>Popup test EMR</h1>
+<label for="d1">Native date</label><input id="d1" type="date">
+<label for="t1">Native time</label><input id="t1" type="time">
+<label for="m1">Masked date</label><input id="m1" type="text" placeholder="MM/DD/YYYY">
+<label for="p1">Picker date</label><input id="p1" type="text" readonly placeholder="pick">
+<div id="ed" contenteditable="true" aria-label="Rich note" style="border:1px solid #999;min-height:30px;width:300px"></div>
+<button id="al" onclick="alert('Session will expire soon'); document.getElementById('out').textContent='alert done'">Show alert</button>
+<button id="cf" onclick="document.getElementById('out').textContent = confirm('Save changes to this note?') ? 'confirmed' : 'declined'">Ask confirm</button>
+<button id="cd" onclick="document.getElementById('out').textContent = confirm('Delete this record?') ? 'DELETED' : 'kept'">Ask danger</button>
+<button id="pr" onclick="window.print(); document.getElementById('out').textContent='print done'">Print page</button>
+<button id="md" onclick="document.getElementById('modal').style.display='block'">Open modal</button>
+<button id="nw" onclick="window.open('/pop.html','_blank','width=400,height=300')">Open window</button>
+<button id="up" onclick="document.getElementById('f1').click()">Attach signature</button>
+<input id="f1" type="file" style="display:none" onchange="document.getElementById('out').textContent='file: '+this.files[0].name+' '+this.files[0].size">
+<a id="dl" href="/report.csv" download="report.csv">Download report</a>
+<p id="out"></p>
+<div id="modal" role="dialog" style="display:none"><p>Please acknowledge the reminder</p><button onclick="this.parentNode.style.display='none'; document.getElementById('out').textContent='modal closed'">Acknowledge</button></div>
+<div id="cal" class="ui-datepicker" style="display:none"><table><tr>
+<td class="day" data-date="2026-12-01">1</td><td class="day" data-date="2026-12-02">2</td><td class="day" data-date="2026-12-03">3</td></tr></table></div>
+<script>
+const m=document.getElementById('m1');
+// a masked box that ignores programmatic values and only takes real key presses
+let typed=''; Object.defineProperty(m,'value',{get(){return typed},set(v){}}); m.addEventListener('keydown',e=>{ if(e.key.length===1){typed+=e.key} if(e.key==='Backspace'){typed=typed.slice(0,-1)} if((e.ctrlKey||e.metaKey)&&e.key==='a'){typed=''} });
+const p=document.getElementById('p1'), cal=document.getElementById('cal');
+p.addEventListener('click',()=>cal.style.display='block');
+cal.querySelectorAll('td').forEach(td=>td.addEventListener('click',()=>{p.value=td.dataset.date; cal.style.display='none'}));
+window.addEventListener('beforeunload',e=>{ if(location.hash==='#dirty'){e.preventDefault(); e.returnValue='x'} });
+</script></body></html>

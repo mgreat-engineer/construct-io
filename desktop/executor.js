@@ -362,6 +362,7 @@ Runner.prototype.act = async function act(a) {
     }
     if (a.action === 'key') {
       const k = KEYS[String(a.value || '').toLowerCase()];
+      if (/^select ?all$/i.test(String(a.value || ''))) { await this.selectAll(); return { ok: true, msg: 'selected everything in the field' }; }
       if (!k) return { ok: false, msg: 'refused: unknown key' };
       await this.press(k);
       await sleep(500);
@@ -371,6 +372,12 @@ Runner.prototype.act = async function act(a) {
       await this.mouse('mouseWheel', { x: Number(a.x) || 400, y: Number(a.y) || 400 }, { deltaX: 0, deltaY: Number(a.value) < 0 ? -400 : 400 });
       await sleep(500);
       return { ok: true, msg: 'scrolled' };
+    }
+    if (a.action === 'upload_signature' && this.chooser) {
+      // The EMR opened a "choose a file" window; the saved signature is handed to it directly.
+      fs.writeFileSync(SIG_FILE, Buffer.from(this.job.signature, 'base64'));
+      await this.cdp('DOM.setFileInputFiles', { files: [SIG_FILE], backendNodeId: this.chooser });
+      return { ok: true, used: 'chooser', msg: 'ok (signature file attached through the file window)' };
     }
     const pt = await this.js(`__nb.pick(${Number(a.index)})`);
     if (!pt) return { ok: false, msg: 'FAILED, that element is no longer on screen' };
@@ -385,11 +392,23 @@ Runner.prototype.act = async function act(a) {
       const said = `confirmed click on “${norm(pt.name || a.name).slice(0, 40)}”${c.how === 'direct' ? ' (it was covered, so it was activated directly)' : ''}`;
       return { ok: true, x: pt.x, y: pt.y, msg: c.changed ? `${said}; the page changed` : `${said}, but NOTHING changed on the page. Do not assume it worked` };
     } else if (a.action === 'fill') {
-      if (!['INPUT', 'TEXTAREA'].includes(pt.tag) || pt.type === 'password') return { ok: false, msg: 'refused: not a text field' };
+      if ((!['INPUT', 'TEXTAREA'].includes(pt.tag) && !pt.editable) || pt.type === 'password') return { ok: false, msg: 'refused: not a text field' };
       await this.clickAt(pt);
-      const got = await this.js(`__nb.set(${JSON.stringify(a.value || '')})`);
+      let got = await this.js(`__nb.set(${JSON.stringify(a.value || '')})`);
       if (a.exact && norm(got) !== norm(a.value)) throw new StepError('needs_attention', "Entered text didn't match the approved note. Nothing was submitted.");
       if (a.exact) return { ok: true, x: pt.x, y: pt.y, flags: ['filled'], msg: 'ok (note text entered and checked)' };
+      const want = await this.js(`__nb.want(${JSON.stringify(a.value || '')})`);
+      if (norm(got) !== norm(want) && ['text', 'search', 'tel', ''].includes(pt.type) && !pt.editable) {
+        // A masked or scripted box (many date and time boxes) ignored the value: type it with real key presses instead.
+        await this.selectAll();
+        await this.typeText(a.value || '');
+        await sleep(250);
+        got = await this.js('__nb.el && __nb.el.isConnected ? __nb.el.value : ""');
+      }
+      const popup = await this.js('__nb.popup()').catch(() => '');
+      const tail = popup ? '. A calendar, list or popup is open now: pick from it, or press Escape or Tab to close it' : '';
+      if (norm(got) === norm(want)) return { ok: true, x: pt.x, y: pt.y, msg: `ok, the field now shows “${norm(got).slice(0, 60)}”${tail}` };
+      return { ok: false, msg: `FAILED, the field shows “${norm(got).slice(0, 60)}” instead of “${norm(a.value).slice(0, 60)}”. Try the format the field expects, or click the field and choose from its calendar or list${tail}` };
     } else if (a.action === 'select') {
       if (pt.tag !== 'SELECT') return { ok: false, msg: 'refused: not a list' };
       await this.moveTo(pt);
@@ -429,6 +448,12 @@ Runner.prototype.differs = function differs(a, b) {
   return n > 25;
 };
 
+Runner.prototype.selectAll = async function selectAll() {
+  const ev = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2 };
+  await this.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', commands: ['selectAll'], ...ev });
+  await this.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...ev });
+};
+
 Runner.prototype.press = async function press([key, code, text]) {
   const ev = { key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
   await this.cdp('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text } : {}), ...ev });
@@ -454,13 +479,17 @@ Runner.prototype.typeText = async function typeText(value) {
 async function observe(wc) {
   const r = new Runner(wc, {}, () => {}, {});
   await r.settle();
-  const s = await r.js(`({ title: document.title, url: location.href.split('?')[0], text: document.body.innerText.slice(0, 20000), els: __nb.scan(), visual: __nb.visual(), size: [innerWidth, innerHeight] })`);
+  const s = await r.js(`({ title: document.title, url: location.href.split('?')[0], text: document.body.innerText.slice(0, 20000), els: __nb.scan(), visual: __nb.visual(), size: [innerWidth, innerHeight], popup: __nb.popup(), dialogs: (window.__nbDialogs || []).splice(0) })`);
   // Parts of the page that live in embedded frames are read too, including what is typed in their fields.
   const READ = `(() => { const f = [...document.querySelectorAll('input,select,textarea')].filter((e) => !['password', 'hidden', 'file', 'submit', 'button'].includes(e.type) && e.value)
     .map((e) => { const l = e.id && document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); return ((l && l.innerText.trim()) || e.name || e.placeholder || e.id || 'field') + ': ' + (e.tagName === 'SELECT' ? (e.selectedOptions[0] || {}).text || '' : e.value).slice(0, 160); });
     return (document.body ? document.body.innerText : '').slice(0, 8000) + (f.length ? '\\nFields: ' + f.slice(0, 60).join('; ') : ''); })()`;
   for (const fr of wc.mainFrame.framesInSubtree.slice(1, 12)) {
-    try { const t = await fr.executeJavaScript(READ, true); if (t && t.trim()) s.text += `\n[embedded frame]\n${t}`; } catch { /* frame is gone or blocked */ }
+    try {
+      const t = await fr.executeJavaScript(READ, true);
+      if (t && t.trim()) s.text += `\n[embedded frame]\n${t}`;
+      s.dialogs.push(...((await fr.executeJavaScript('(window.__nbDialogs || []).splice(0)', true)) || []));
+    } catch { /* frame is gone or blocked */ }
   }
   s.text = s.text.slice(0, 30000);
   if (s.visual) {

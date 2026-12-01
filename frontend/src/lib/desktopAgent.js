@@ -137,7 +137,7 @@ export function useDesktopAgent() {
         }
         if (res.fatal) { error = res.msg; result = res.fatal; break; }
         // Saved EMR logins are typed by the app and never kept in the chat, the history or a saved skill.
-        if (res.ok) trail.push(a.secret ? { action: "login", say: data.say } : { action: a.action, name: a.name, value: a.value, raw: a.raw, x: res.x, y: res.y, size: screen.size, page: screen.title, say: data.say });
+        if (res.ok && !["switch_tab", "close_tab"].includes(a.action)) trail.push(a.secret ? { action: "login", say: data.say } : { action: a.action, name: a.name, value: a.value, raw: a.raw, x: res.x, y: res.y, size: screen.size, page: screen.title, say: data.say });
         history.push(`${turn}. ${a.kind || a.action} ${a.secret ? "" : a.name || a.value || ""} -> ${res.msg}`);
       }
       if (!result) { result = stopped.current ? "cancelled" : "needs_attention"; error = stopped.current ? "Stopped." : "I ran out of steps. Check the EMR before trying again."; }

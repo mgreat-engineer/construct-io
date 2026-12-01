@@ -161,6 +161,18 @@ async def heal(jid: str, m: dict = Depends(pro)):
 DANGER = re.compile(r"delete|remove|discard|void|archive", re.I)
 SIGNED = re.compile(r"(?<!not )(?<!be )(?<!un)\bsigned\b(?! (in|on|out|up)\b)", re.I)
 WAITING = [None, "ready", "queued", "no_skill", "not_connected", "failed", "needs_attention"]
+POPUPS = (
+    "Popups, calendars and files:\n"
+    "- Elements marked popup:true belong to a dialog, calendar, time picker, drop-down list or menu that is open on top of the page; deal with it first. "
+    "Close a popup that is not needed with its close/OK/cancel control or the Escape key; never ignore it.\n"
+    "- Dates and times: fill the field with the value; the result tells you what the field shows afterwards. A field with 'format' needs that format (the system converts for you). "
+    "If the field did not take the value, click the field and pick from its calendar or time list: use the calendar's month/year controls, then click the day; choose hour, minute and AM/PM the same way. "
+    "Always check the field's 'value' afterwards against the service date and times.\n"
+    "- key: press one key (value: Enter, Tab, Escape, Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown). wait: the page is still loading. scroll: value 400 down or -400 up.\n"
+    "- switch_tab / close_tab: the EMR opened another window as a tab. 'index' is the tab number from 'Open tabs' for switch_tab; close_tab closes the tab you are on.\n"
+    "- 'EMR messages' lists message boxes the EMR showed and how they were answered; take them into account (a validation message means a field must be corrected).\n"
+    "- A 'choose a file' window is handled with upload_signature only (the saved signature). Downloads are saved to the Downloads folder by themselves; never wait for a save window.\n"
+)
 CHAT_SYS = (
     "You are the notaBH agent. You sit beside a browser on a behavioral health worker's own computer that shows their EMR website. "
     "The worker types a request. Each turn you see the current screen and choose exactly ONE next action.\n"
@@ -179,6 +191,7 @@ CHAT_SYS = (
     "Every click is checked: its result says whether the intended control was confirmed and whether the screen changed. If a result says FAILED, landed on something else, or that nothing changed, do not carry on as if it worked: look at the current screen, undo a wrong turn if needed, and reach the control another way. "
     "Rules: fill only short values the worker gave you (a name, a date, a search word). Never write note text yourself. "
     "Never delete, discard, void or edit records. Do not repeat an action that already succeeded. One action per turn. "
+    + POPUPS +
     "Each waiting note already carries the client's date of birth and EMR/Chart ID from the worker's notaBH record. Never ask the worker for them and never refuse for lack of them: "
     "when asked to enter or submit a note, use send_note at once; the system itself compares the chart with the record before anything is typed.\n"
 )
@@ -197,10 +210,11 @@ JOB_SYS = (
     "- stuck: you cannot continue safely (say why).\n"
     "Every click is checked: its result says whether the intended control was confirmed and whether the screen changed. If a result says FAILED, landed on something else, or that nothing changed, do not carry on as if it worked: look at the current screen, undo a wrong turn if needed, and reach the control another way. "
     "Rules: fill values only with these templates: {{note.service_date}} (YYYY-MM-DD), {{note.service_date_us}} (MM/DD/YYYY), "
-    "{{note.start_time}}, {{note.end_time}} (HH:MM), {{note.type_label}}, {{note.text}}. Never write note text yourself. "
+    "{{note.start_time}}, {{note.end_time}} (HH:MM, 24h), {{note.start_time_12}}, {{note.end_time_12}} (like 2:30 PM), {{note.type_label}}, {{note.text}}. Never write note text yourself. "
     "Fill every required field before saving. Prefer submit/finalize over saving a draft. Close popups with their close button. "
     "To sign: open signing, upload_signature into the signature file field, check the attestation box, then apply the signature. "
     "Never delete, discard or edit other records. Do not repeat an action that already succeeded. "
+    + POPUPS +
     "You have everything you need: the client's identifiers, the service date and times and the approved note. Never ask the worker for information and never stop for lack of it. "
     "Before creating a new note, look at the chart's list of notes: if a note for this service date and time is already there, do not enter it again. "
     "When something goes wrong (popup, wrong screen, wrong note type, timeout), correct it yourself and carry on within these rules.\n"
@@ -220,7 +234,8 @@ VISION_SYS = (
     "- type: type 'value' with the keyboard into the field that has focus (click the field first, in an earlier turn).\n"
     "- type_username / type_password: type the saved EMR username or password into the field that has focus. Click the field first, in an earlier turn. "
     "The system types it; you never see it. {login}\n"
-    "- key: press one key (value: Enter, Tab, Escape, Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown).\n"
+    "- key: press one key (value: Enter, Tab, Escape, Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown, SelectAll).\n"
+    "- switch_tab / close_tab: the EMR opened another window as a tab ('value' = tab number from 'Open tabs' for switch_tab).\n"
     "- scroll: scroll at x,y (value: 400 down, -400 up).\n"
     "- wait: the screen is still loading.\n"
     "- goto: open an https address (value).\n"
@@ -228,7 +243,10 @@ VISION_SYS = (
     "- stuck: you cannot continue safely (say why).\n"
     "Every click is checked: its result says whether the intended control was confirmed and whether the screen changed. If a result says FAILED, landed on something else, or that nothing changed, do not carry on as if it worked: look at the current screen, undo a wrong turn if needed, and reach the control another way. "
     "Rules: read the screenshot carefully and only click controls you can actually see. Never type a password yourself; use type_password. Never click anything that deletes, removes, "
-    "discards, voids or archives. If the last click had no visible effect, do not repeat the same point; look again and adjust. {rules}\n"
+    "discards, voids or archives. If the last click had no visible effect, do not repeat the same point; look again and adjust. "
+    "Popups: when a message, dialog, calendar, time picker or list is open on top of the screen, deal with it first (answer it, pick from it, or close it with its button or Escape). "
+    "Dates and times: click the field, press SelectAll, type the value in the format the field shows, press Tab, then read the field back in the next screenshot; "
+    "if it did not take, open its calendar or list and click the month, day, hour, minute and AM/PM. Never leave a date or time unchecked. {rules}\n"
     'Return {{"action": "...", "x": number or null, "y": number or null, "label": "visible text or null", "double": false, "commits": false, '
     '"value": "text or null", "note": number or null, "agency": number or null, "say": "short plain description of this step, or your reply"}}.'
 )
@@ -239,7 +257,7 @@ VISION_JOB = "- done: the screen shows this note saved AND signed.\n"
 VISION_JOB_RULES = ("Open the chart of exactly this client; the identifiers to compare with are in the goal, and the system checks them again itself before the note is typed. "
                     "You have everything you need; never ask the worker for information. If a note for this service date and time is already in the chart, do not enter it again. "
                     "When something goes wrong, correct it yourself and carry on. "
-                    "Type values only with these templates: {{note.service_date}}, {{note.service_date_us}}, {{note.start_time}}, {{note.end_time}}, {{note.type_label}}, "
+                    "Type values only with these templates: {{note.service_date}}, {{note.service_date_us}}, {{note.start_time}}, {{note.end_time}} (24h), {{note.start_time_12}}, {{note.end_time_12}} (like 2:30 PM), {{note.type_label}}, "
                     "{{note.text}}. Never write note text yourself.")
 
 
@@ -365,6 +383,11 @@ class Screen(BaseModel):
     els: list[dict] = []
     shot: str = ""
     size: list[int] = []
+    popup: str = ""
+    dialogs: list[str] = []
+    tabs: list[dict] = []
+    chooser: bool = False
+    downloads: list[str] = []
 
 
 class AgentIn(BaseModel):
@@ -461,6 +484,18 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         prompt = (f"{tips}Worker's agencies:\n{emrs}\nApproved notes waiting to be entered in the EMR:\n{waiting}\n"
                   f"Conversation so far:\n{talk}\n" + (f"Worker's request: {q}\n" if q else "Continue the worker's last request.\n") + acts)
         system = CHAT_SYS
+    extra = ""
+    if len(sc.tabs) > 1:
+        extra += "Open tabs: " + "; ".join(f"{i + 1}. {str(t.get('title'))[:50]}{' (you are here)' if t.get('active') else ''}" for i, t in enumerate(sc.tabs[:5])) + "\n"
+    if sc.dialogs:
+        extra += "EMR messages since your last action: " + " ; ".join(d[:300] for d in sc.dialogs[:6]) + "\n"
+    if sc.popup:
+        extra += f"A popup is open on top of the page. It says: {sc.popup[:700]}\n"
+    if sc.chooser:
+        extra += "A 'choose a file' window is waiting: use upload_signature (index null) to attach the saved signature.\n"
+    if sc.downloads:
+        extra += "Downloads: " + "; ".join(d[:120] for d in sc.downloads[:5]) + "\n"
+    prompt += extra
     prompt += (f"Screen title: {sc.title[:120]}\nScreen address: {sc.url[:120] or 'no page open'}\nScreen text: {text[:12000]}\n"
                f"Elements: {json.dumps(sc.els[:160])[:16000]}")
     vision = bool(sc.shot) and len(sc.size) == 2
@@ -527,6 +562,14 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         return {**await end(say or f"Starting {n['who']}'s note now.", "done"), "start": True}
     if a == "goto":
         return go({"action": "goto", "value": raw}) if raw.startswith("https://") else no("only https addresses")
+    if a == "switch_tab":
+        try:
+            t = int(idx if idx is not None else raw)
+        except (TypeError, ValueError):
+            return no("give the tab number in 'index'")
+        return go({"action": "switch_tab", "index": t - 1}) if 1 <= t <= len(sc.tabs) else no("there is no tab with that number")
+    if a == "close_tab":
+        return go({"action": "close_tab"}) if len(sc.tabs) > 1 else no("this is the only tab")
     if vision:
         label = str(out.get("label") or "")[:60]
         if a == "click_at":
@@ -591,7 +634,15 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
             px, py = out.get("x"), out.get("y")
             ok = isinstance(px, (int, float)) and isinstance(py, (int, float))
             return go({"action": a, "value": raw, "x": px * sc.size[0] / iw if ok else None, "y": py * sc.size[1] / ih if ok else None})
-        return no("on a picture screen use click_at, type, key, scroll, wait or goto")
+        return no("on a picture screen use click_at, type, key, scroll, wait, goto, switch_tab or close_tab")
+    if a in ("key", "wait", "scroll"):
+        return go({"action": a, "value": raw})
+    if a == "upload_signature" and sc.chooser and job:
+        owner = await db.users.find_one({"user_id": uid}) or {}
+        sig = A.BLANK_PNG
+        if owner.get("signature_path"):
+            sig, _ = await run_in_threadpool(get_object, owner["signature_path"])
+        return go({"action": "upload_signature", "name": "signature file", "signature": base64.b64encode(sig).decode()})
     if a == "login":
         if job:
             return go({"action": "login", "emr": ctx["emr"] if site(ctx["emr"]["login_url"]) == here else {}})
