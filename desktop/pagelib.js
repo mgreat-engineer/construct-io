@@ -95,6 +95,27 @@ module.exports = `(() => {
       nb.el = document.querySelectorAll('tr')[i].querySelector('a');
       return nb.point();
     },
+    // --- confirming clicks: is this spot really the control, did the control receive the click, did the page react ---
+    target() { let e = nb.el; if (e && !vis(e) && e.id) e = document.querySelector('label[for="' + CSS.escape(e.id) + '"]') || e; return e; },
+    owns(x, y) { const e = nb.target(), h = document.elementFromPoint(x, y); return !!(e && h && (h === e || e.contains(h) || h.contains(e))); },
+    cover(x, y) { const h = document.elementFromPoint(x, y); return h ? (names(h)[0] || h.innerText || h.tagName || '').trim().slice(0, 50) : 'nothing'; },
+    watch() {
+      nb.got = null;
+      const h = (ev) => { nb.got = ev.target; };
+      window.addEventListener('mousedown', h, { capture: true, once: true });
+    },
+    landed() {
+      const g = nb.got, e = nb.target();
+      nb.got = null;
+      if (!g) return 'none';
+      return e && (g === e || e.contains(g) || g.contains(e)) ? 'ok' : 'other:' + ((names(g)[0] || g.innerText || g.tagName || '') + '').trim().slice(0, 50);
+    },
+    sig() {
+      const t = document.body ? document.body.innerText : '';
+      let h = 0;
+      for (let i = 0; i < t.length; i += 7) h = (h * 31 + t.charCodeAt(i)) | 0;
+      return [location.href, t.length, h, document.querySelectorAll('dialog[open],[role=dialog],[aria-expanded=true],:checked').length].join('|');
+    },
     cursor(x, y, press) {
       if (!cur || !cur.isConnected) {
         cur = document.createElement('div');

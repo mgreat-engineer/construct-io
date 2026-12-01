@@ -171,6 +171,13 @@
 - Fit to window: main.js fit() sets the tab zoom so a page wider than the tab shows fully (min 60%), re-fits on load/resize/divider drag/panel collapse; toolbar has − / % / + (click % to re-fit); a manual zoom is kept. CDP mouse coordinates are page (CSS) units at any zoom (verified; multiplying by zoom was wrong and removed)
 - Whether this was ICANotes+'s actual cause is NOT confirmed; needs the new desktop build on the user's PC. Windows Smart App Control blocks the unsigned installer (needs code signing or SAC off)
 
+## Implemented (2026-12): every click is confirmed, with self-correction (all EMRs)
+- Web-page EMRs (executor.clickEl, pagelib owns/watch/landed/sig): (1) the control's current name must still equal the name the agent chose, (2) the click point must belong to the control (elementFromPoint), (3) a capture listener confirms the control received the mousedown, (4) page signature before/after (address, text length+hash, open dialogs/checked) tells whether anything changed. Cures: control covered or click not received and nothing changed -> control is activated directly (el.click()); click received by another element -> FAILED with what it landed on; no change -> result says so. Used by chat/agent clicks and by taught-skill replay (wrong landing stops the job as needs_attention)
+- Picture screens: aim() reads the control back before the click (earlier change); after the click an 800px before/after picture comparison detects no reaction, the click is repeated once (never for save/sign-type buttons), and the result says if the screen still did not change
+- Agent prompts (chat, job, vision) tell the model to treat FAILED / landed elsewhere / nothing changed as not done and to recover; the chat shows "Confirmed: clicked X", or the failed check
+- Verified under Xvfb on mocks: normal click, dead button, covered button (direct activation), renamed control refused, navigation link, 3/3 rows, 5/5 picture clicks, Demo EMR skill test note end to end. NOT verified on real EMRs. Needs a new desktop build
+- Limit: "nothing changed" means no visible/text change; a click whose only effect is invisible is reported as unchanged. A click that lands on the right control cannot be told apart from an EMR that then does the wrong thing
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

@@ -91,6 +91,13 @@ export function useDesktopAgent() {
           res = await bridge().act({ ...a, confirmed: true });
         }
         (res.flags || []).forEach((f) => { flags[f] = true; });
+        if (["click", "click_at"].includes(a.action) && res.msg && !res.fatal) {
+          // Every click is checked; the worker sees the result of the check.
+          const what = a.name ? `“${a.name}”` : "the control";
+          if (!res.ok) push("info", `Check failed: ${res.msg.replace(/^FAILED, /, "")}. Correcting.`);
+          else if (/NOTHING changed|did NOT change/.test(res.msg)) push("info", `Clicked ${what}, but the screen didn't change. Looking again.`);
+          else push("ok", `Confirmed: clicked ${what}`);
+        }
         if (res.verified) { push("ok", res.msg); result = "verified"; break; }
         if (res.fatal) { error = res.msg; result = res.fatal; break; }
         // Saved EMR logins are typed by the app and never kept in the chat, the history or a saved skill.

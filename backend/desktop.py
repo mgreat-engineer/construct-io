@@ -163,6 +163,7 @@ CHAT_SYS = (
     "The system then enters and signs that note itself. If the worker says all or next, choose the first.\n"
     "- done: the request is finished. Say briefly what was done.\n"
     "- stuck: you cannot continue safely (say why).\n"
+    "Every click is checked: its result says whether the intended control was confirmed and whether the screen changed. If a result says FAILED, landed on something else, or that nothing changed, do not carry on as if it worked: look at the current screen, undo a wrong turn if needed, and reach the control another way. "
     "Rules: fill only short values the worker gave you (a name, a date, a search word). Never write note text yourself. "
     "Never delete, discard, void or edit records. Do not repeat an action that already succeeded. One action per turn.\n"
 )
@@ -177,6 +178,7 @@ JOB_SYS = (
     "- click / fill / select / check / upload_signature: act on one element by its index.\n"
     "- done: the screen shows this note saved AND signed.\n"
     "- stuck: you cannot continue safely (say why).\n"
+    "Every click is checked: its result says whether the intended control was confirmed and whether the screen changed. If a result says FAILED, landed on something else, or that nothing changed, do not carry on as if it worked: look at the current screen, undo a wrong turn if needed, and reach the control another way. "
     "Rules: fill values only with these templates: {{note.service_date}} (YYYY-MM-DD), {{note.service_date_us}} (MM/DD/YYYY), "
     "{{note.start_time}}, {{note.end_time}} (HH:MM), {{note.type_label}}, {{note.text}}. Never write note text yourself. "
     "Fill every required field before saving. Prefer submit/finalize over saving a draft. Close popups with their close button. "
@@ -204,6 +206,7 @@ VISION_SYS = (
     "- goto: open an https address (value).\n"
     "{extra}"
     "- stuck: you cannot continue safely (say why).\n"
+    "Every click is checked: its result says whether the intended control was confirmed and whether the screen changed. If a result says FAILED, landed on something else, or that nothing changed, do not carry on as if it worked: look at the current screen, undo a wrong turn if needed, and reach the control another way. "
     "Rules: read the screenshot carefully and only click controls you can actually see. Never type a password yourself; use type_password. Never click anything that deletes, removes, "
     "discards, voids or archives. If the last click had no visible effect, do not repeat the same point; look again and adjust. {rules}\n"
     'Return {{"action": "...", "x": number or null, "y": number or null, "label": "visible text or null", "double": false, "commits": false, '

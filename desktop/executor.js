@@ -79,6 +79,33 @@ class Runner {
     await sleep(180);
   }
 
+  // A click on a page control that is checked three ways: the spot belongs to the control, the control received the click, the page reacted.
+  // If the mouse can't reach the control, or the click didn't arrive, the control is activated directly instead.
+  async clickEl(pt) {
+    await this.moveTo(pt);
+    const now = await this.js('__nb.point()').catch(() => null);
+    if (now && (Math.abs(now.x - pt.x) > 2 || Math.abs(now.y - pt.y) > 2)) { pt = { ...pt, x: now.x, y: now.y }; await this.moveTo(pt); }
+    const before = await this.js('__nb.sig()').catch(() => '');
+    const changed = async () => { await this.settle(); return (await this.js('__nb.sig()').catch(() => 'gone')) !== before; };
+    let got = 'none', how = 'mouse';
+    if (await this.js(`__nb.owns(${pt.x}, ${pt.y})`)) {
+      await this.js('__nb.watch()');
+      await this.clickAt({ x: pt.x, y: pt.y });
+      got = await this.js('__nb.landed()').catch(() => 'gone');
+      if (got.startsWith('other:')) return { ok: false, wrong: got.slice(6) };
+    }
+    let moved = got === 'none' ? false : await changed();
+    if (got === 'none' && !(await changed())) {
+      how = 'direct';
+      const there = await this.js('!!(__nb.el && __nb.el.isConnected)').catch(() => false);
+      if (!there) return { ok: false, gone: true };
+      await this.js(`__nb.cursor(${pt.x}, ${pt.y}, true)`);
+      await this.js('__nb.target().click()');
+      moved = await changed();
+    } else if (got === 'none') moved = true;
+    return { ok: true, how, changed: moved };
+  }
+
   async find(target, kind) {
     for (let i = 0; i < 12; i++) {
       const pt = await this.js(`__nb.find(${JSON.stringify(target)}, ${JSON.stringify(kind)})`);
@@ -229,7 +256,10 @@ class Runner {
       if (!(await this.js('__nb.el.checked'))) await this.clickAt(pt);
       if (!(await this.js('__nb.el.checked'))) await this.js('__nb.el.click()');
     } else if (a === 'click') {
-      await this.clickAt(await this.find(tgt, 'click'));
+      const pt = await this.find(tgt, 'click');
+      const c = await this.clickEl(pt);
+      if (c.wrong) throw new StepError('needs_attention', `The click meant for “${tgt}” would have landed on “${c.wrong}”. Stopped before going further.`);
+      if (c.gone) throw new StepError('needs_attention', `“${tgt}” disappeared before it could be clicked.`);
       await this.settle();
     } else if (a === 'upload_signature') await this.upload(tgt);
     else if (a === 'wait_text') await this.waitText(st);
@@ -311,10 +341,18 @@ Runner.prototype.act = async function act(a) {
       if (!(pt.x >= 0 && pt.y >= 0)) return { ok: false, msg: 'refused: bad coordinates' };
       if (DANGER.test(a.name || '')) return { ok: false, msg: 'refused: that control could remove or discard a record' };
       if ((a.commits || RISKY.test(a.name || '')) && !a.confirmed) return { confirm: norm(a.name).slice(0, 60) || 'this button' };
-      await this.clickAt(pt, a.double ? 2 : 1);
-      await this.settle();
-      await sleep(700);
-      return { ok: true, x: pt.x, y: pt.y, msg: `clicked (${norm(a.name)}) at ${pt.x},${pt.y}` };
+      const before = await this.look();
+      let tries = 0, moved = false;
+      // A remote screen sometimes swallows the first click (it only gives the picture focus), so an unanswered click is repeated once, never for save/sign buttons.
+      do {
+        tries += 1;
+        await this.clickAt(pt, a.double ? 2 : 1);
+        await this.settle();
+        await sleep(900);
+        moved = this.differs(before, await this.look());
+      } while (!moved && tries < 2 && !a.commits && !RISKY.test(a.name || ''));
+      const said = `clicked “${norm(a.name)}” (read back before clicking) at ${pt.x},${pt.y}`;
+      return { ok: true, x: pt.x, y: pt.y, msg: moved ? `${said}; the screen changed` : `${said}, but the screen did NOT change${tries > 1 ? ' after two tries' : ''}. Do not assume it worked` };
     }
     if (a.action === 'type') {
       await this.typeText(a.value || '');
@@ -338,8 +376,12 @@ Runner.prototype.act = async function act(a) {
     if (a.action === 'click') {
       if (DANGER.test(name)) return { ok: false, msg: 'refused: that control could remove or discard a record' };
       if (RISKY.test(name) && !a.confirmed) return { confirm: norm(pt.name || a.name).slice(0, 60) };
-      await this.clickAt(pt);
-      await this.settle();
+      if (a.name && pt.name && norm(a.name).toLowerCase() !== norm(pt.name).toLowerCase().slice(0, 60)) return { ok: false, msg: `FAILED, that control is now “${norm(pt.name).slice(0, 40)}”, not “${norm(a.name)}”. The page changed; look again` };
+      const c = await this.clickEl(pt);
+      if (c.wrong) return { ok: false, msg: `FAILED, the click landed on “${c.wrong}” instead of “${norm(pt.name || a.name)}”. Look at the screen and recover before going on` };
+      if (c.gone) return { ok: false, msg: 'FAILED, that control disappeared before it could be clicked; look again' };
+      const said = `confirmed click on “${norm(pt.name || a.name).slice(0, 40)}”${c.how === 'direct' ? ' (it was covered, so it was activated directly)' : ''}`;
+      return { ok: true, x: pt.x, y: pt.y, msg: c.changed ? `${said}; the page changed` : `${said}, but NOTHING changed on the page. Do not assume it worked` };
     } else if (a.action === 'fill') {
       if (!['INPUT', 'TEXTAREA'].includes(pt.tag) || pt.type === 'password') return { ok: false, msg: 'refused: not a text field' };
       await this.clickAt(pt);
@@ -369,6 +411,20 @@ Runner.prototype.act = async function act(a) {
 const KEYS = {
   enter: ['Enter', 13, '\r'], tab: ['Tab', 9], escape: ['Escape', 27], backspace: ['Backspace', 8], delete: ['Delete', 46],
   up: ['ArrowUp', 38], down: ['ArrowDown', 40], left: ['ArrowLeft', 37], right: ['ArrowRight', 39], pagedown: ['PageDown', 34], pageup: ['PageUp', 33],
+};
+
+// A small copy of the screen, used to tell whether a click on a picture screen did anything.
+Runner.prototype.look = async function look() {
+  try {
+    await this.js(`(() => { const c = document.querySelector('[data-notabh-cursor]'); if (c) c.remove(); })()`);
+    return (await this.wc.capturePage()).resize({ width: 800 }).toBitmap();
+  } catch { return null; }
+};
+Runner.prototype.differs = function differs(a, b) {
+  if (!a || !b || a.length !== b.length) return true;
+  let n = 0;
+  for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 90) n += 1;
+  return n > 25;
 };
 
 Runner.prototype.press = async function press([key, code, text]) {
