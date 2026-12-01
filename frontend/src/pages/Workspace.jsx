@@ -9,6 +9,7 @@ import { AgencyForm, EmrLoginForm, SignatureSaver } from "@/pages/Onboarding";
 import { PLAN_CARDS } from "@/pages/Landing";
 import { Card, PageHead } from "@/pages/_parts";
 import { useApi, errMsg } from "@/lib/api";
+import { UsageMeter } from "@/components/UsageMeter";
 import { useMe } from "@/lib/me";
 import { ThemeToggle } from "@/components/layout/AppShell";
 
@@ -33,7 +34,7 @@ const Billing = () => {
           </div>
           {info?.cancel_at_period_end && <p className="text-sm text-amber-600" data-testid="billing-cancel-note">Ends {new Date(info.period_end).toLocaleDateString()}. Your records stay.</p>}
           {info?.plan_status === "inactive" && <p className="text-sm text-rose-600">No active plan. Records are kept.</p>}
-          <p className="text-sm text-muted-foreground">{me.notes_used} of {me.note_limit} AI notes used this month.</p>
+          <UsageMeter />
           <Button onClick={portal} data-testid="billing-portal-btn"><ExternalLink className="h-4 w-4 mr-1.5" />Upgrade, downgrade or cancel</Button>
           <p className="text-xs text-muted-foreground">Pro+ is coming soon.</p>
         </>

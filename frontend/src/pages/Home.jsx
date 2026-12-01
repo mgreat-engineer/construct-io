@@ -6,6 +6,7 @@ import { useApi, fmt12, localISO } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Card } from "@/pages/_parts";
+import { UsageMeter } from "@/components/UsageMeter";
 
 const Stat = ({ label, value, to, testId, tone }) => (
   <Link to={to} data-testid={testId} className="rounded-2xl border bg-card p-5 hover:border-primary/40 transition-colors">
@@ -16,16 +17,17 @@ const Stat = ({ label, value, to, testId, tone }) => (
 
 export default function Home() {
   const api = useApi();
-  const { me } = useMe();
+  const { me, reload } = useMe();
   const { user } = useUser();
   const nav = useNavigate();
   const [c, setC] = useState(null);
   const [today, setToday] = useState([]);
   useEffect(() => {
     api.get("/home").then((r) => setC(r.data));
+    reload().catch(() => {});
     const d = localISO();
     api.get(`/sessions?start=${d}&end=${d}`).then((r) => setToday(r.data));
-  }, [api]);
+  }, [api, reload]);
   const openSession = async (s) => {
     const { data } = await api.post("/notes/open", { session_id: s.id });
     nav(`/notes/${data.id}`);
@@ -52,6 +54,7 @@ export default function Home() {
         <Stat label="Entered in EMR" value={c?.entered} to="/notes?status=entered" testId="home-count-entered" />
         <Stat label="Needs attention" value={c?.attention} to="/notes?status=attention" testId="home-count-attention" tone={c?.attention ? "text-rose-600" : ""} />
       </div>
+      {(me.plan || me.notes_used > 0) && <UsageMeter className="max-w-md rounded-2xl border bg-card p-5" />}
       <div>
         <div className="flex items-center justify-between mb-3">
           <p className="font-medium">Today</p>

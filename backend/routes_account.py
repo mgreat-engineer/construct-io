@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from core import (db, now, new_id, clean, current_member, worker, pro, is_pro, encrypt, put_object, audit,
+from core import (NOTE_LIMIT, db, now, new_id, clean, current_member, worker, pro, is_pro, encrypt, put_object, audit,
                   DEMO_EMR_KEY, demo_base, APP_NAME, EMRS)
 
 router = APIRouter(prefix="/api")
@@ -82,7 +82,7 @@ async def me(m: dict = Depends(current_member)):
     from compliance import get_settings
     return {**{k: v for k, v in m.items() if k not in ("signature_path",)}, "is_pro": is_pro(m),
             "idle_minutes": (await get_settings())["idle_minutes"],
-            "has_signature": bool(m.get("signature_path")), "agencies": agencies, "notes_used": used, "note_limit": 500}
+            "has_signature": bool(m.get("signature_path")), "agencies": agencies, "notes_used": used, "note_limit": NOTE_LIMIT}
 
 
 @router.patch("/me")
