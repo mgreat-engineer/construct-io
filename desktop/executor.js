@@ -277,6 +277,7 @@ const RISKY = /save|submit|finali[sz]e|approve|complete|send|\bpost\b|\bsign(?!\
 // One action chosen by the notaBH agent for the worker's chat command.
 Runner.prototype.act = async function act(a) {
   try {
+    if (a.ask && !a.confirmed) return { confirm: a.ask, ask: a.ask };
     if (a.action === 'goto') {
       if (!/^https:\/\//.test(a.value || '')) return { ok: false, msg: 'refused: only https addresses' };
       await this.step({ action: 'goto', value: a.value });
@@ -294,7 +295,6 @@ Runner.prototype.act = async function act(a) {
       }
       return { ok: true, flags: ['client_ok'], msg: 'chart is open, identity confirmed' };
     }
-    if (a.ask && !a.confirmed) return { confirm: a.ask, ask: a.ask };
     if (a.action === 'confirm_done') return { ok: true, verified: true, msg: 'You confirmed the note is saved and signed in the EMR' };
     if (a.action === 'wait') { await sleep(1500); return { ok: true, msg: 'waited' }; }
     if (a.action === 'click_at') {
@@ -309,7 +309,7 @@ Runner.prototype.act = async function act(a) {
     }
     if (a.action === 'type') {
       await this.typeText(a.value || '');
-      return { ok: true, flags: a.exact ? ['filled'] : [], msg: a.exact ? 'typed the approved note text' : 'typed' };
+      return { ok: true, flags: a.exact ? ['filled'] : [], msg: a.exact ? 'typed the approved note text' : a.secret ? `typed the ${a.name}` : 'typed' };
     }
     if (a.action === 'key') {
       const k = KEYS[String(a.value || '').toLowerCase()];

@@ -145,8 +145,11 @@ async def update_agency(aid: str, body: AgencyIn, m: dict = Depends(worker)):
 @router.delete("/agencies/{aid}")
 async def delete_agency(aid: str, m: dict = Depends(worker)):
     if await db.clients.count_documents({"agency_id": aid, "user_id": m["user_id"]}):
-        raise HTTPException(409, "Move or remove this agency's clients first")
-    await db.agencies.delete_one({"id": aid, "user_id": m["user_id"]})
+        raise HTTPException(409, "This agency still has clients. Remove them, or move them to another agency, then delete it.")
+    r = await db.agencies.delete_one({"id": aid, "user_id": m["user_id"]})
+    if not r.deleted_count:
+        raise HTTPException(404, "Not found")
+    await audit(m["user_id"], "agency.delete", aid)
     return {"ok": True}
 
 

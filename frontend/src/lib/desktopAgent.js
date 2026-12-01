@@ -79,7 +79,7 @@ export function useDesktopAgent() {
         if (data.done) { push("assistant", data.say, { learned: data.learned }); result = data.status; start = !!data.start; break; }
         if (data.feedback) { history.push(`${turn}. ${data.feedback}`); continue; }
         const a = data.action;
-        const sig = JSON.stringify([a.action, a.index, a.value, a.x, a.y, screen.url]);
+        const sig = JSON.stringify([a.kind || a.action, a.index, a.secret ? "" : a.value, a.x, a.y, screen.url]);
         same = sig === last ? same + 1 : 0;
         last = sig;
         if (same >= (screen.shot ? 3 : 2)) { error = "I got stuck on this screen. Check the EMR, or tell me what to do next."; result = "needs_attention"; break; }
@@ -93,8 +93,9 @@ export function useDesktopAgent() {
         (res.flags || []).forEach((f) => { flags[f] = true; });
         if (res.verified) { push("ok", res.msg); result = "verified"; break; }
         if (res.fatal) { error = res.msg; result = res.fatal; break; }
-        if (res.ok) trail.push({ action: a.action, name: a.name, value: a.value, raw: a.raw, x: res.x, y: res.y, size: screen.size, page: screen.title, say: data.say });
-        history.push(`${turn}. ${a.action} ${a.name || a.value || ""} -> ${res.msg}`);
+        // Saved EMR logins are typed by the app and never kept in the chat, the history or a saved skill.
+        if (res.ok) trail.push(a.secret ? { action: "login", say: data.say } : { action: a.action, name: a.name, value: a.value, raw: a.raw, x: res.x, y: res.y, size: screen.size, page: screen.title, say: data.say });
+        history.push(`${turn}. ${a.kind || a.action} ${a.secret ? "" : a.name || a.value || ""} -> ${res.msg}`);
       }
       if (!result) { result = stopped.current ? "cancelled" : "needs_attention"; error = stopped.current ? "Stopped." : "I ran out of steps. Check the EMR before trying again."; }
     } catch (e) { result = "failed"; error = errMsg(e); }

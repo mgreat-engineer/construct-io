@@ -156,7 +156,9 @@ CHAT_SYS = (
     "What is typed or chosen in a field is in that element's 'value', not in the screen text; read it from there.\n"
     "- click / fill / select / check: act on one element by its index.\n"
     "- goto: open an https address (value).\n"
-    "- login: a sign-in form is showing (the system types the saved EMR login itself; never fill a password).\n"
+    "- login: a sign-in form is showing, or the worker asks you to sign in. The system types the saved EMR login itself; never fill a password. "
+    "Set 'agency' to the number of the agency whose saved login to use, from 'Worker's agencies'. If the worker named an agency use that one; "
+    "otherwise the one whose EMR matches this page.\n"
     "- send_note: the worker wants an approved note entered/submitted in the EMR. Set 'note' to its number from 'Approved notes waiting'. "
     "The system then enters and signs that note itself. If the worker says all or next, choose the first.\n"
     "- done: the request is finished. Say briefly what was done.\n"
@@ -181,7 +183,7 @@ JOB_SYS = (
     "To sign: open signing, upload_signature into the signature file field, check the attestation box, then apply the signature. "
     "Never delete, discard or edit other records. Do not repeat an action that already succeeded.\n"
 )
-OUT = ('Return {"action": "...", "index": number or null, "value": "text or null", "note": number or null, '
+OUT = ('Return {"action": "...", "index": number or null, "value": "text or null", "note": number or null, "agency": number or null, '
        '"say": "short plain description of this step, or your reply", "learn": "one short sentence or null"}. '
        "Use 'learn' only when the worker teaches you how this EMR or their agency works; no client names or details in it.")
 
@@ -194,16 +196,18 @@ VISION_SYS = (
     "- click_at: click one point. Give x and y as pixel coordinates in the screenshot (centre of the control), 'label' = the exact visible text of the control, "
     "'double': true for a double-click, and 'commits': true if the click saves, submits, signs, sends, finalizes or approves anything.\n"
     "- type: type 'value' with the keyboard into the field that has focus (click the field first, in an earlier turn).\n"
+    "- type_username / type_password: type the saved EMR username or password into the field that has focus. Click the field first, in an earlier turn. "
+    "The system types it; you never see it. {login}\n"
     "- key: press one key (value: Enter, Tab, Escape, Backspace, Delete, Up, Down, Left, Right, PageUp, PageDown).\n"
     "- scroll: scroll at x,y (value: 400 down, -400 up).\n"
     "- wait: the screen is still loading.\n"
     "- goto: open an https address (value).\n"
     "{extra}"
     "- stuck: you cannot continue safely (say why).\n"
-    "Rules: read the screenshot carefully and only click controls you can actually see. Never type a password. Never click anything that deletes, removes, "
+    "Rules: read the screenshot carefully and only click controls you can actually see. Never type a password yourself; use type_password. Never click anything that deletes, removes, "
     "discards, voids or archives. If the last click had no visible effect, do not repeat the same point; look again and adjust. {rules}\n"
     'Return {{"action": "...", "x": number or null, "y": number or null, "label": "visible text or null", "double": false, "commits": false, '
-    '"value": "text or null", "note": number or null, "say": "short plain description of this step, or your reply"}}.'
+    '"value": "text or null", "note": number or null, "agency": number or null, "say": "short plain description of this step, or your reply"}}.'
 )
 VISION_CHAT = ("- answer: the worker asked a question or nothing needs doing. Put the reply in 'say'.\n"
                "- send_note: the worker wants an approved note entered in the EMR. Set 'note' to its number from 'Approved notes waiting'.\n"
@@ -249,6 +253,21 @@ def site(url: str) -> str:
 
 def saved_login(a: dict) -> dict:
     return {"username": a.get("emr_username", ""), "password": decrypt(a["emr_password_enc"]) if a.get("emr_password_enc") else ""}
+
+
+def pick_agency(ags: list[dict], n, here: str):
+    """Which agency's saved EMR login to use: the one the worker named, else the one for this page, else the only one saved."""
+    have = [a for a in ags if a.get("emr_password_enc") and a.get("emr_username")]
+    ag = None
+    if isinstance(n, int) and 1 <= n <= len(ags):
+        ag = ags[n - 1]
+        if ag not in have:
+            return None, f"There is no saved EMR login for {ag.get('name')}. Save it under Settings, Agencies, then ask me again."
+    ag = ag or next((a for a in have if here and site(login_url_of(a)) == here), None) or (have[0] if len(have) == 1 else None)
+    if not ag:
+        return None, ("Which agency's login should I use? Tell me the agency name." if have
+                      else "No EMR login is saved yet. Save it under Settings, Agencies, then ask me again.")
+    return ag, ""
 
 
 async def waiting_notes(uid: str) -> list[dict]:
@@ -308,8 +327,9 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         talk = "\n".join(f"{h['role']}: {h['text'][:600]}" for h in hist[-8:]) or "none"
         waiting = "\n".join(f"{i + 1}. {x['who']}, {x['kind']}, {x['date']} {x['start'] or ''} ({x['status']})" for i, x in enumerate(notes)) or "none"
         ags = await db.agencies.find({"user_id": uid}).to_list(20)
-        emrs = "\n".join(f"- {a.get('emr_name') or a.get('name')}: {login_url_of(a)}" for a in ags if a.get("emr_system") == "nota_demo" or a.get("emr_url")) or "none"
-        prompt = (f"{tips}Worker's EMR sign-in addresses:\n{emrs}\nApproved notes waiting to be entered in the EMR:\n{waiting}\n"
+        emrs = "\n".join(f"{i + 1}. {a.get('name')} ({a.get('emr_name') or 'EMR'}): {login_url_of(a) or 'no address'}, saved login: {'yes' if a.get('emr_password_enc') else 'no'}"
+                         for i, a in enumerate(ags)) or "none"
+        prompt = (f"{tips}Worker's agencies:\n{emrs}\nApproved notes waiting to be entered in the EMR:\n{waiting}\n"
                   f"Conversation so far:\n{talk}\n" + (f"Worker's request: {q}\n" if q else "Continue the worker's last request.\n") + acts)
         system = CHAT_SYS
     prompt += (f"Screen title: {sc.title[:120]}\nScreen address: {sc.url[:120] or 'no page open'}\nScreen text: {text[:12000]}\n"
@@ -321,6 +341,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
                 raise HTTPException(413, "The screen picture is too large")
             who = (system.split(". Each turn")[0] + ".")
             vsys = VISION_SYS.format(who=who, w=sc.size[0], h=sc.size[1], extra=VISION_JOB if job else VISION_CHAT,
+                                     login="" if job else "Set 'agency' to the number of the agency whose saved login to use, from 'Worker's agencies'.",
                                      rules=VISION_JOB_RULES if job else "Type only short values the worker gave you; never write note text yourself.")
             out = await vision_json(vsys, prompt.split("Screen title:")[0] + f"Screen address: {sc.url[:120]}\nThe screenshot is attached.", sc.shot)
         else:
@@ -393,16 +414,36 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
                 act["ask"] = (f"Type the approved note into the chart open on screen? Check it is {c['first_name']} {c['last_name']}, "
                               f"date of birth {c['dob']}, EMR ID {c.get('emr_id') or 'not set'}.")
             return go(act)
+        if a in ("type_username", "type_password"):
+            if job:
+                emr, name = (ctx["emr"] if site(ctx["emr"]["login_url"]) == here else {}), "this agency"
+            else:
+                ag, why = pick_agency(ags, out.get("agency"), here)
+                if not ag:
+                    return await end(why, "done")
+                emr, name = saved_login(ag), ag.get("name")
+                await audit(uid, "emr_login.use", ag["id"])
+            val = emr.get("username" if a == "type_username" else "password")
+            if not val:
+                return await end("There is no saved EMR login for this page. Sign in yourself, or save the login under Settings, Agencies.", "done" if not job else "needs_attention")
+            act = {"action": "type", "kind": a, "value": val, "secret": True, "name": "saved username" if a == "type_username" else "saved password"}
+            if a == "type_password" and not job and site(login_url_of(ag)) != here:
+                act["ask"] = f"Type your saved {name} password into this page ({urlparse(sc.url).hostname or 'this page'})? It is not the address saved for that agency."
+            return go(act)
         if a in ("key", "scroll", "wait"):
             return go({"action": a, "value": raw, "x": out.get("x"), "y": out.get("y")})
         return no("on a picture screen use click_at, type, key, scroll, wait or goto")
     if a == "login":
         if job:
-            emr = ctx["emr"] if site(ctx["emr"]["login_url"]) == here else {}
-        else:
-            ag = next((x for x in ags if here and site(login_url_of(x)) == here), None)
-            emr = saved_login(ag) if ag else {}
-        return go({"action": "login", "emr": emr})
+            return go({"action": "login", "emr": ctx["emr"] if site(ctx["emr"]["login_url"]) == here else {}})
+        ag, why = pick_agency(ags, out.get("agency"), here)
+        if not ag:
+            return await end(why, "done")
+        act = {"action": "login", "emr": saved_login(ag)}
+        if site(login_url_of(ag)) != here:
+            act["ask"] = f"Type your saved {ag.get('name')} login into this page ({urlparse(sc.url).hostname or 'this page'})? It is not the address saved for that agency."
+        await audit(uid, "emr_login.use", ag["id"])
+        return go(act)
     if a == "find_client":
         return go({"action": "find_client", "client": ctx["client"], "note": ctx["note"]}) if job else no("only while a note is being entered; use send_note")
     if a not in ("click", "fill", "select", "check", "upload_signature") or not isinstance(idx, int) or not 0 <= idx < min(len(sc.els), 160):
@@ -504,7 +545,8 @@ def steps_of_run(trail: list[dict]) -> list[dict]:
         if act == "goto" and (not steps or str(a.get("value") or "").startswith("https://")):
             steps.append({"action": "goto", "value": "{{emr.login_url}}" if not steps else str(a.get("value") or ""), "note": say or "Open the EMR"})
         elif act == "login":
-            steps.append({"action": "login", "note": "Log in with the saved EMR login"})
+            if not steps or steps[-1]["action"] != "login":
+                steps.append({"action": "login", "note": "Log in with the saved EMR login"})
         elif act == "find_client":
             steps += [{"action": "find_client", "note": "Match name, date of birth and EMR ID number"}, {"action": "check_duplicate", "note": "Make sure this note isn't already there"}]
         elif act in ("click", "fill", "select", "check", "upload_signature"):

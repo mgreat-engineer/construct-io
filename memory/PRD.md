@@ -147,6 +147,13 @@
 - Cause 2 (deployer RCA, /app/deployer-agent-docs/RCA_c127b915-*.MD): pod went NotReady during a Watch me build (health probe 1s timeout) -> Cloudflare 520; plus 502s on /api/desktop/agent from llm_json doing json.loads on an empty model reply. Fixes: POST /api/desktop/skills/build?bg=true returns {build_id} and runs in the background, GET /api/desktop/skills/build/{id} polled by the panel (db.skill_builds); body parsed and pictures decoded/uploaded in the threadpool, max 4 vision calls/uploads at a time; llm_json retries once
 - Verified in preview: 1.8 MB recording with 40 pictures built in 19s with other requests answering throughout; field-value question answered correctly. NOT verified in production, and the exact trigger of the 520 was inferred from logs, not reproduced
 
+## Implemented (2026-12): delete agency; agent signs in with a named agency's saved login
+- Settings > Agencies: trash button + confirm dialog -> DELETE /api/agencies/{id} (now 404 if missing, audited). Agencies with clients still refuse (409) with a clear message; the saved EMR login goes with the agency
+- /api/desktop/agent: prompt lists "Worker's agencies" numbered with saved-login yes/no; `login` takes `agency`; desktop.pick_agency = named agency, else the one matching the page's site, else the only saved one. If the page's site differs from the agency's saved address the action carries `ask` and the worker must confirm (executor checks `ask` first). Use is audited (emr_login.use)
+- Picture screens: new vision actions type_username / type_password type the saved login into the focused field; the value is marked secret and kept out of chat, history and Save-as-skill (recorded as a `login` step)
+- Verified in preview via API: login on matching site, confirm prompt on a different site, unknown agency refused, vision type_password; delete flow in the UI. NOT verified: inside the installed app or on a real EMR. Needs a new desktop build for the confirm-on-other-site check
+- CI: desktop workflow steps now run in bash (PowerShell split the -c.publish.* flags); unverified until the user's next GitHub run
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

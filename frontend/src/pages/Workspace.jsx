@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus, ExternalLink, ShieldCheck, Download } from "lucide-react";
+import { Plus, ExternalLink, ShieldCheck, Download, Trash2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -80,6 +80,12 @@ export default function Workspace() {
   const [adding, setAdding] = useState(false);
   const [emrFor, setEmrFor] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [removing, setRemoving] = useState(null);
+  const api = useApi();
+  const remove = async () => {
+    try { await api.delete(`/agencies/${removing.id}`); toast.success(`${removing.name} deleted`); setRemoving(null); reload(); }
+    catch (e) { toast.error(errMsg(e)); }
+  };
   return (
     <div>
       <PageHead title="Settings" />
@@ -101,6 +107,7 @@ export default function Workspace() {
               <div className="flex gap-2">
                 <Button variant="ghost" size="sm" onClick={() => setEditing(a)} data-testid={`agency-edit-${a.id}`}>Edit</Button>
                 {me.is_pro && <Button variant="outline" size="sm" onClick={() => setEmrFor(a)} data-testid={`agency-emr-login-${a.id}`}>EMR login</Button>}
+                <Button variant="ghost" size="sm" className="text-rose-600 hover:text-rose-700" onClick={() => setRemoving(a)} aria-label={`Delete ${a.name}`} data-testid={`agency-delete-${a.id}`}><Trash2 className="h-4 w-4" /></Button>
               </div>
             </Card>
           ))}
@@ -112,6 +119,16 @@ export default function Workspace() {
         <TabsContent value="billing"><div className="space-y-4"><Billing /><Invoices /></div></TabsContent>
         <TabsContent value="settings"><Card className="max-w-lg flex items-center justify-between"><span className="text-sm">Light / dark</span><ThemeToggle /></Card></TabsContent>
       </Tabs>
+      <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
+        <DialogContent data-testid="agency-delete-dialog">
+          <DialogHeader><DialogTitle>Delete {removing?.name}?</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">This removes the agency and its saved EMR login. It can't be undone. An agency that still has clients can't be deleted.</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setRemoving(null)} data-testid="agency-delete-cancel">Cancel</Button>
+            <Button variant="destructive" onClick={remove} data-testid="agency-delete-confirm">Delete agency</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <Dialog open={adding || !!editing} onOpenChange={(o) => { if (!o) { setAdding(false); setEditing(null); } }}>
         <DialogContent className="max-w-md"><DialogHeader><DialogTitle>{editing ? "Edit agency" : "Add agency"}</DialogTitle></DialogHeader>
           <AgencyForm key={editing?.id || "new"} initial={editing} onSaved={() => { setAdding(false); setEditing(null); reload(); }} />
