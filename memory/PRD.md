@@ -154,6 +154,11 @@
 - Verified in preview via API: login on matching site, confirm prompt on a different site, unknown agency refused, vision type_password; delete flow in the UI. NOT verified: inside the installed app or on a real EMR. Needs a new desktop build for the confirm-on-other-site check
 - CI: desktop workflow steps now run in bash (PowerShell split the -c.publish.* flags); unverified until the user's next GitHub run
 
+## Open (2026-12): desktop "Check for updates" fails on the user's installed Windows copy
+- Not reproducible here; cause unknown (candidates: installed build has no app-update.yml because PowerShell mangled the -c.publish flags; latest.yml missing because the last GitHub run failed; private repo -> 404)
+- main.js `update` now returns reason (no-address | not-found | offline | other) + detail, and the panel shows a message per reason. Needs a new build installed by hand to see it. iteration_14: 37/37 backend, web checks pass; update bug itself not verifiable
+- Open findings from iteration_14 (not fixed): delete dialog stays open after 409; skill_builds rows stay "working" if the server restarts mid-build; 409 has no client count
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

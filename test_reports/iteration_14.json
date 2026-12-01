@@ -1,0 +1,37 @@
+{
+  "summary": "Iteration 14 — regression + new features (billing invoices, usage meter, agency delete dialog, desktop skills background build, desktop agent login). Backend: new tests /app/backend/tests/test_iteration14_billing_agency_bg.py 11/11 passed in 14s; regression tests/test_iteration12_desktop.py + tests/test_iteration13_desktop_agent_skills.py 26/26 passed in 42s. Covered: GET /api/billing/invoices returns 200 list for pro/starter/admin; GET /api/me exposes notes_used (int) and note_limit=500; POST /api/agencies {TEST_Delete Me, PRP, nota_demo} then DELETE succeeds and row removed; DELETE Harbor PRP -> 409 with 'still has clients' and row kept; DELETE /api/agencies/does-not-exist-xyz -> 404; POST /api/desktop/skills/build?bg=true returns {build_id}; polling /api/desktop/skills/build/{bid} reaches status='done' with result {id,name,steps} well under 90s; same bid queried as admin (other user, also Pro-gated) -> 404; non-bg POST /api/desktop/skills/build returns {id,name,steps} directly; POST /api/desktop/agent with 'Log in with the Harbor PRP login' on <PREVIEW>/api/demo-emr/login returns action.action=='login' with non-empty action.emr.username and NO action.ask (password key never present); same message on https://portal.other-emr.example/login returns action.action=='login' WITH a non-empty action.ask string. Frontend (pro.worker via Clerk ticket, 1920x800): /, /home, /settings (all 4 tabs: agencies, signature, billing, settings), /skills, /desktop all load cleanly with no console errors (only one expected 409 from a deliberate Harbor-delete attempt). Home shows data-testid=usage-meter with text '0 of 500'. /settings?tab=billing renders data-testid=usage-meter, data-testid=invoices-card, and data-testid=invoices-empty (test account has no Stripe customer). /desktop renders data-testid=desktop-get-page. Agency delete flow: clicking agency-delete-<id> on Harbor PRP opens data-testid=agency-delete-dialog; clicking agency-delete-confirm shows a toast containing 'still has clients' (actual wording: 'This agency still has clients. Remove them, or move them to another agency, then delete it.') and the Harbor row remains visible.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Settings > Agencies delete dialog", "issues": ["After a 409 (agency has clients), the confirmation dialog stays open AND the toast appears — mildly confusing UX. Consider auto-closing the dialog on server error so the toast is the single source of feedback."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration14_billing_agency_bg.py",
+    "/app/backend/tests/test_iteration13_desktop_agent_skills.py",
+    "/app/backend/tests/test_iteration12_desktop.py",
+    "/app/test_reports/pytest/iteration14.xml",
+    "/app/test_reports/pytest/iteration14_regression.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "desktop.py build_skill (bg=true): the asyncio task is tracked in BUILDS but there's no supervisor-level persistence — if the backend restarts mid-build the DB row stays at status='working' forever. Low risk for short (~2-3s) builds, but consider stamping a 'started_at' and having build_status mark very old 'working' rows as 'failed' defensively.",
+    "desktop.py build_status: returns 404 both when the build doesn't exist and when it belongs to another user. That's correct for privacy, but worth a comment so nobody 'fixes' it to a 403 later.",
+    "billing.py invoices: when stripe fails, raises 502 with a user-facing message. Good. But when the user simply has no stripe_customer_id, it returns [] (empty list) — the frontend invoices-empty testid depends on this exact shape; keep contract stable.",
+    "routes_account.py delete_agency: returns 409 on clients-exist but does NOT return the client count in the body. A count would help the UI render 'Remove 3 clients first…' instead of the generic message.",
+    "desktop main.js 'update' IPC was NOT testable in this Linux preview environment (no Electron runtime, no electron-updater autoUpdater path). The reported customer bug ('Couldn't check for updates just now. Try again later.') could NOT be reproduced here. The new `reason`/`detail` surfacing in desktop/main.js and the per-reason wording in frontend/src/lib/desktopAgent.js look correct on code read-through, but need manual verification on a real Windows build with the user's GitHub release config.",
+    "Workspace.jsx agency delete: dialog remains open after a 409 failure (toast fires but dialog state `removing` is still set). Consider clearing `setRemoving(null)` even on the error branch after showing the toast, to avoid a stale-looking modal."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration14_billing_agency_bg.py"
+  ],
+  "success_rate": {"backend": "100% (11/11 new + 26/26 regression = 37/37)", "frontend": "100% of in-scope checks"},
+  "test_credentials": "Clerk sign-in tickets via /app/scripts/e2e_smoke.py token_for(...) and /app/backend/tests/ticket.py. Accounts in /app/memory/test_credentials.md.",
+  "seed_data_creation": "Each run of TestAgencyDelete creates one 'TEST_Delete Me' agency owned by pro.worker and deletes it within the same test; teardown_class also sweeps any leftovers. TestSkillsBuildBg creates up to 2 draft skills (one via bg, one direct) and deletes both in teardown_class via DELETE /api/skills/{id}. No other data created. Harbor PRP and Maya Rivera are left intact. One pre-existing stale 'TEST_mine_9428' draft skill from a prior iteration still present — not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run iteration 14 + regression: `cd /app/backend && python -m pytest tests/test_iteration14_billing_agency_bg.py tests/test_iteration12_desktop.py tests/test_iteration13_desktop_agent_skills.py -q -n0`. The test user pro.worker has notes_used=0 so usage-meter reads '0 of 500' — do not assert on a specific non-zero value. Billing invoices for test accounts is always []; invoices-empty testid is the stable marker. Desktop agent login mismatch test uses https://portal.other-emr.example/login (not <PREVIEW>) — this is intentional, triggers the 'ask' branch in desktop.py agent_turn().",
+  "rca of the issue": "The originally reported customer bug (Windows desktop app menu 'Check for updates' showing 'Couldn't check for updates just now. Try again later.') was NOT reproducible in this preview environment. The preview is Linux-only and has no running Electron shell, no built Windows installer, and no electron-updater feed URL configured against the user's GitHub releases. The code change in desktop/main.js (IPC 'update' now returning {reason, detail}) and the per-reason frontend wording in frontend/src/lib/desktopAgent.js look syntactically correct on code review, but only a manual run of the packaged Windows build against the user's real GitHub release config (publishing provider, owner/repo, feed URL, latest.yml) can confirm which reason branch fires for this user. Main agent: ask the user for `app-update.yml` / `latest.yml` contents from the installed app's resources folder, the exact `publish` block in electron-builder config, and the HTTP response code they see from the feed URL (likely 404 -> reason='not-found', or network block -> reason='offline'). No defect found in the parts of the codebase that ARE testable here."
+}
