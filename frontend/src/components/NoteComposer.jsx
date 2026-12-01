@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { StatusBadge } from "@/components/StatusBadge";
 import { API, useApi, errMsg, fmt12, fmtDate } from "@/lib/api";
 import { useMe } from "@/lib/me";
+import { LimitWarning } from "@/components/UsageMeter";
 import { cn } from "@/lib/utils";
 
 export const useRecorder = (onText) => {
@@ -53,7 +54,7 @@ export const MicButton = ({ onText, testId = "mic-btn" }) => {
 export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
   const api = useApi();
   const { getToken } = useAuth();
-  const { me } = useMe();
+  const { me, reload } = useMe();
   const [n, setN] = useState(null);
   const [f, setF] = useState(null);
   const [saved, setSaved] = useState("");
@@ -116,7 +117,7 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
       }
       await load();
       setSaved("Saved");
-    } catch (e) { toast.error(e.message); } finally { genRef.current = false; setGen(false); }
+    } catch (e) { toast.error(e.message); } finally { genRef.current = false; setGen(false); reload().catch(() => {}); }
   };
 
   const approve = async () => {
@@ -147,6 +148,7 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
 
   return (
     <div className="space-y-6" data-testid="note-composer">
+      <LimitWarning />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-sm text-muted-foreground">{n.client.first_name} {n.client.last_name}</p>

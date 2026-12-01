@@ -137,6 +137,11 @@
 - components/UsageMeter.jsx (count, bar, notes left, reset date; amber from 80%, red at the limit) on Home and in Settings > Billing; Home refreshes /me on open. /me note_limit now comes from core.NOTE_LIMIT (500 for both plans; month counted in UTC)
 - Verified by screenshot at 0 of 500 on Home and Billing; amber/red states not viewed
 
+## Implemented (2026-12): limit warning + invoice history
+- LimitWarning (components/UsageMeter.jsx) at the top of NoteComposer when fewer than 25 AI notes are left (amber) or none (red); /me reloaded after each generation
+- GET /api/billing/invoices (billing.py): last 24 Stripe invoices for the user's customer (date, number, status, amount, PDF/hosted link); Invoices card under Settings > Billing
+- Verified: warning at 10 left (temporary usage rows, removed); invoices endpoint 200 and empty state. Invoice rows NOT seen with real data: no preview account has a Stripe invoice
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

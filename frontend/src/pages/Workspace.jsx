@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus, ExternalLink, ShieldCheck } from "lucide-react";
+import { Plus, ExternalLink, ShieldCheck, Download } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -43,6 +43,37 @@ const Billing = () => {
   );
 };
 
+const Invoices = () => {
+  const api = useApi();
+  const [list, setList] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.get("/billing/invoices").then((r) => setList(r.data)).catch((e) => setErr(errMsg(e))); }, [api]);
+  const money = (i) => new Intl.NumberFormat(undefined, { style: "currency", currency: i.currency }).format(i.amount);
+  return (
+    <Card className="max-w-lg space-y-3" data-testid="invoices-card">
+      <p className="font-medium">Invoices</p>
+      {err ? <p className="text-sm text-rose-600" data-testid="invoices-error">{err}</p>
+        : !list ? <p className="text-sm text-muted-foreground">Loading…</p>
+          : list.length === 0 ? <p className="text-sm text-muted-foreground" data-testid="invoices-empty">No invoices yet.</p> : (
+            <ul className="divide-y">
+              {list.map((i) => (
+                <li key={i.id} className="flex items-center justify-between gap-3 py-2.5 text-sm" data-testid="invoice-row">
+                  <div>
+                    <p>{new Date(i.date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</p>
+                    <p className="text-xs text-muted-foreground">{i.number}{i.status !== "paid" ? ` · ${i.status === "open" ? "Unpaid" : i.status}` : ""}</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="font-medium" data-testid="invoice-amount">{money(i)}</span>
+                    {(i.pdf || i.url) && <a href={i.pdf || i.url} target="_blank" rel="noreferrer" className="text-primary flex items-center gap-1" data-testid="invoice-download"><Download className="h-3.5 w-3.5" />{i.pdf ? "PDF" : "View"}</a>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+    </Card>
+  );
+};
+
 export default function Workspace() {
   const { me, reload } = useMe();
   const [q] = useSearchParams();
@@ -78,7 +109,7 @@ export default function Workspace() {
           {me.is_pro && <div className="flex gap-4 pt-4 text-sm"><Link className="text-primary" to="/skills" data-testid="workspace-skills-link">My skills</Link></div>}
         </TabsContent>
         <TabsContent value="signature"><Card className="max-w-lg"><p className="text-sm text-muted-foreground mb-4">{me.has_signature ? "A signature is saved. Draw a new one to replace it." : "Draw or upload your signature."}</p><SignatureSaver onSaved={reload} /></Card></TabsContent>
-        <TabsContent value="billing"><Billing /></TabsContent>
+        <TabsContent value="billing"><div className="space-y-4"><Billing /><Invoices /></div></TabsContent>
         <TabsContent value="settings"><Card className="max-w-lg flex items-center justify-between"><span className="text-sm">Light / dark</span><ThemeToggle /></Card></TabsContent>
       </Tabs>
       <Dialog open={adding || !!editing} onOpenChange={(o) => { if (!o) { setAdding(false); setEditing(null); } }}>

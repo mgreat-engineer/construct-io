@@ -155,6 +155,21 @@ async def portal(body: dict, m: dict = Depends(current_member)):
     return {"url": s.url}
 
 
+@router.get("/billing/invoices")
+async def invoices(m: dict = Depends(current_member)):
+    if not m.get("stripe_customer_id"):
+        return []
+    try:
+        data = (await run_in_threadpool(lambda: stripe.Invoice.list(customer=m["stripe_customer_id"], limit=24))).data
+    except Exception:
+        logger.exception("invoice list failed")
+        raise HTTPException(502, "Couldn't load invoices just now. Try again.")
+    return [{"id": i.id, "number": i.get("number") or "", "date": datetime.fromtimestamp(i["created"], timezone.utc).isoformat(), "status": i.get("status") or "",
+             "amount": (i.get("amount_paid") if i.get("status") == "paid" else i.get("amount_due") or 0) / 100, "currency": (i.get("currency") or "usd").upper(),
+             "pdf": i.get("invoice_pdf") or "", "url": i.get("hosted_invoice_url") or ""}
+            for i in data if i.get("status") in ("paid", "open", "uncollectible", "void")]
+
+
 @router.post("/billing/sync")
 async def billing_sync(m: dict = Depends(current_member)):
     u = await sync_user(m["user_id"]) or m
