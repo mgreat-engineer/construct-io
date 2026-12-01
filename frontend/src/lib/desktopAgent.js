@@ -84,7 +84,7 @@ export function useDesktopAgent() {
     const trail = [];
     let url = "";
     setSaveable(null);
-    let msg = message, last = "", same = 0, result = null, error = "", start = false, nudged = false, bad = 0;
+    let msg = message, last = "", same = 0, result = null, error = "", start = false, nudged = false, bad = 0, finds = 0;
     try {
       for (let turn = 1; turn <= MAX_TURNS && !stopped.current; turn++) {
         const screen = await steady(() => bridge().observe());
@@ -93,6 +93,8 @@ export function useDesktopAgent() {
         msg = "";
         if (stopped.current) break;
         if (data.done) { push("assistant", data.say, { learned: data.learned }); result = data.status; start = !!data.start; break; }
+        (data.flags || []).forEach((f) => { flags[f] = true; });
+        if (data.flags?.includes("client_ok")) push("ok", "Chart confirmed: name, date of birth and chart ID match");
         if (data.feedback) { history.push(`${turn}. ${data.feedback}`); continue; }
         const a = data.action;
         const sig = JSON.stringify([a.kind || a.action, a.index, a.secret ? "" : a.value, a.x, a.y, screen.url]);
@@ -126,6 +128,13 @@ export function useDesktopAgent() {
           else push("ok", `Confirmed: clicked ${what}`);
         }
         if (res.verified) { push("ok", res.msg); result = "verified"; break; }
+        if (a.action === "find_client" && res.fatal === "needs_attention" && /Client not found|EMR ID number doesn't match/.test(res.msg) && finds < 2) {
+          // The quick search didn't find the chart: don't stop, let the agent search the EMR itself; the server still checks name, DOB and ID before anything is typed.
+          finds += 1;
+          push("info", "The quick client search didn't find the chart. Searching the EMR another way.");
+          history.push(`${turn}. find_client -> FAILED (${res.msg}) RECOVER: if the chart is already open use chart_open; otherwise search with the EMR's own search (fill the last name), open the row for this client, then use chart_open.`);
+          continue;
+        }
         if (res.fatal) { error = res.msg; result = res.fatal; break; }
         // Saved EMR logins are typed by the app and never kept in the chat, the history or a saved skill.
         if (res.ok) trail.push(a.secret ? { action: "login", say: data.say } : { action: a.action, name: a.name, value: a.value, raw: a.raw, x: res.x, y: res.y, size: screen.size, page: screen.title, say: data.say });

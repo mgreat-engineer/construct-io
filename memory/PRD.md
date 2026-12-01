@@ -205,6 +205,13 @@
 - Admin-only know-how: core.emr_tips uses only facts taught by admins; workers' chat remarks are no longer saved to emr_knowledge or used in jobs (desktop.py, agent.py, browser.py); agency `verified` counts only admin-published skills
 - Checked with backend/tests/heal_check.py (run: python tests/heal_check.py) + 52 regression tests. NOT checked: the desktop loop changes inside the Electron app on a real EMR
 
+## Implemented (2026-12): agent gets the full client record; recovers from a failed client search
+- desktop.py identity()/dob_forms()/who_is(): job prompts (screen and picture modes) carry name, DOB, EMR/Chart ID, service date/times; chat's waiting-notes list carries DOB + chart ID and is told never to ask the worker for them
+- New job action `chart_open`: server compares name, DOB (many formats) and ID (leading zeros ignored) on screen with the client record and returns flags:[client_ok]. Before that, only clicks and short search fills are allowed; save/sign clicks refused
+- Picture screens: before the note text is typed the server reads the chart header with vision and compares it in code; match -> typed without asking (supervised runs still ask); mismatch -> refused, agent told to open the right chart
+- desktopAgent.js: find_client "not found"/"ID doesn't match" is no longer fatal (2 recoveries): agent searches the EMR itself then chart_open
+- Checks: backend/tests/identity_check.py, heal_check.py. NOT checked on real ICANotes
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

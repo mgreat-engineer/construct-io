@@ -178,7 +178,9 @@ CHAT_SYS = (
     "- stuck: you cannot continue safely (say why).\n"
     "Every click is checked: its result says whether the intended control was confirmed and whether the screen changed. If a result says FAILED, landed on something else, or that nothing changed, do not carry on as if it worked: look at the current screen, undo a wrong turn if needed, and reach the control another way. "
     "Rules: fill only short values the worker gave you (a name, a date, a search word). Never write note text yourself. "
-    "Never delete, discard, void or edit records. Do not repeat an action that already succeeded. One action per turn.\n"
+    "Never delete, discard, void or edit records. Do not repeat an action that already succeeded. One action per turn. "
+    "Each waiting note already carries the client's date of birth and EMR/Chart ID from the worker's notaBH record. Never ask the worker for them and never refuse for lack of them: "
+    "when asked to enter or submit a note, use send_note at once; the system itself compares the chart with the record before anything is typed.\n"
 )
 JOB_SYS = (
     "You are the notaBH agent. You enter ONE approved behavioral health note into the EMR website on the worker's own computer and sign it. "
@@ -187,7 +189,9 @@ JOB_SYS = (
     "- goto: open an https address (value).\n"
     "- login: a sign-in form is showing (the system types the saved login itself).\n"
     "- find_client: you are signed in and the client's chart is not open yet. The system searches and matches name, date of birth and "
-    "EMR ID number itself. Never click a client yourself.\n"
+    "EMR ID number itself. Use this first.\n"
+    "- chart_open: the client's chart is already open on screen, or you opened it yourself after find_client failed. The system then compares the name, date of birth "
+    "and EMR/Chart ID on screen with the client's record itself. If find_client fails, search with the EMR's own search (fill the last name), open the matching row, then use chart_open.\n"
     "- click / fill / select / check / upload_signature: act on one element by its index.\n"
     "- done: the screen shows this note saved AND signed.\n"
     "- stuck: you cannot continue safely (say why).\n"
@@ -196,7 +200,10 @@ JOB_SYS = (
     "{{note.start_time}}, {{note.end_time}} (HH:MM), {{note.type_label}}, {{note.text}}. Never write note text yourself. "
     "Fill every required field before saving. Prefer submit/finalize over saving a draft. Close popups with their close button. "
     "To sign: open signing, upload_signature into the signature file field, check the attestation box, then apply the signature. "
-    "Never delete, discard or edit other records. Do not repeat an action that already succeeded.\n"
+    "Never delete, discard or edit other records. Do not repeat an action that already succeeded. "
+    "You have everything you need: the client's identifiers, the service date and times and the approved note. Never ask the worker for information and never stop for lack of it. "
+    "Before creating a new note, look at the chart's list of notes: if a note for this service date and time is already there, do not enter it again. "
+    "When something goes wrong (popup, wrong screen, wrong note type, timeout), correct it yourself and carry on within these rules.\n"
 )
 OUT = ('Return {"action": "...", "index": number or null, "value": "text or null", "note": number or null, "agency": number or null, '
        '"say": "short plain description of this step, or your reply", "learn": "one short sentence or null"}. '
@@ -229,7 +236,9 @@ VISION_CHAT = ("- answer: the worker asked a question or nothing needs doing. Pu
                "- send_note: the worker wants an approved note entered in the EMR. Set 'note' to its number from 'Approved notes waiting'.\n"
                "- done: the request is finished. Say briefly what was done.\n")
 VISION_JOB = "- done: the screen shows this note saved AND signed.\n"
-VISION_JOB_RULES = ("Open the chart of exactly this client (check name, date of birth and EMR ID number on screen before going on). "
+VISION_JOB_RULES = ("Open the chart of exactly this client; the identifiers to compare with are in the goal, and the system checks them again itself before the note is typed. "
+                    "You have everything you need; never ask the worker for information. If a note for this service date and time is already in the chart, do not enter it again. "
+                    "When something goes wrong, correct it yourself and carry on. "
                     "Type values only with these templates: {{note.service_date}}, {{note.service_date_us}}, {{note.start_time}}, {{note.end_time}}, {{note.type_label}}, "
                     "{{note.text}}. Never write note text yourself.")
 
@@ -319,6 +328,36 @@ async def aim(shot: str, size: list[int], x: float, y: float, label: str, purpos
         return {"ok": False, "why": "could not confirm what is at that point; look at the screenshot again"}
 
 
+def dob_forms(dob: str) -> list[str]:
+    from datetime import date
+    d = date.fromisoformat(dob)
+    mon = d.strftime("%B").lower()
+    return [dob, f"{d.month:02d}/{d.day:02d}/{d.year}", f"{d.month}/{d.day}/{d.year}", f"{d.month:02d}-{d.day:02d}-{d.year}", f"{d.month:02d}/{d.day:02d}/{d.year % 100:02d}",
+            f"{mon} {d.day}, {d.year}", f"{mon[:3]} {d.day}, {d.year}", f"{mon} {d.day:02d}, {d.year}", f"{mon[:3]} {d.day:02d}, {d.year}"]
+
+
+def identity(text: str, c: dict) -> list[str]:
+    """Which of the client's identifiers (from the notaBH record) are NOT on the screen. Empty list = name, date of birth and EMR ID all match."""
+    t = " ".join(str(text or "").lower().split())
+    missing = []
+    if not all(str(c.get(k) or "").lower() in t for k in ("first_name", "last_name")):
+        missing.append("name")
+    try:
+        if not any(f in t for f in dob_forms(c["dob"])):
+            missing.append(f"date of birth {A.us(c['dob'])}")
+    except Exception:
+        missing.append("date of birth")
+    eid = str(c.get("emr_id") or "").strip().lower()
+    if not eid or not any(tok.lstrip("0") == eid.lstrip("0") for tok in re.findall(r"[\w-]+", t)):
+        missing.append(f"EMR/Chart ID {eid or '(not saved in notaBH)'}")
+    return missing
+
+
+def who_is(c: dict) -> str:
+    return (f"Client identifiers from the worker's notaBH record (complete; never ask the worker for them): name {c['first_name']} {c['last_name']}, "
+            f"date of birth {A.us(c['dob'])} ({c['dob']}), EMR/Chart ID {c.get('emr_id') or 'not saved'}.\n")
+
+
 class Screen(BaseModel):
     title: str = ""
     url: str = ""
@@ -366,7 +405,8 @@ async def waiting_notes(uid: str) -> list[dict]:
     for n in notes:
         c = await db.clients.find_one({"id": n["client_id"]}) or {}
         out.append({"id": n["id"], "who": f"{c.get('first_name', '')} {c.get('last_name', '')}".strip(), "date": n.get("service_date"), "start": n.get("start"),
-                    "kind": "monthly summary" if n.get("kind") == "summary" else "progress note", "status": n.get("entry_status") or "ready"})
+                    "kind": "monthly summary" if n.get("kind") == "summary" else "progress note", "status": n.get("entry_status") or "ready",
+                    "dob": c.get("dob") or "", "emr_id": c.get("emr_id") or ""})
     return out
 
 
@@ -406,7 +446,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         saved = job.get("result") in ("entered", "signed") or signed
         prompt = (f"Goal: enter the approved {n['type_label']} for client {c['first_name']} {c['last_name']}, service date {n['service_date']} "
                   f"{n.get('start_time', '')}-{n.get('end_time', '')}, save it, sign it with the saved signature, and finish when it shows as signed.\n"
-                  f"The EMR sign-in address is {ctx['emr']['login_url']}\n{tips}"
+                  f"{who_is(c)}The EMR sign-in address is {ctx['emr']['login_url']}\n{tips}"
                   + (("Taught steps for this EMR. Follow them in order; each says what to click, where it is on screen and why:\n"
                       + "\n".join(guide_line(i, g) for i, g in enumerate(job["guide"], 1)) + "\n") if job.get("guide") else "") +
                   f"Progress: chart_open={bool(flags.get('client_ok'))}, note_text_entered={bool(flags.get('filled'))}, saved={saved}, signed={signed}\n{acts}")
@@ -414,7 +454,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
     else:
         notes = await waiting_notes(uid)
         talk = "\n".join(f"{h['role']}: {h['text'][:600]}" for h in hist[-8:]) or "none"
-        waiting = "\n".join(f"{i + 1}. {x['who']}, {x['kind']}, {x['date']} {x['start'] or ''} ({x['status']})" for i, x in enumerate(notes)) or "none"
+        waiting = "\n".join(f"{i + 1}. {x['who']}, {x['kind']}, {x['date']} {x['start'] or ''}, client DOB {x['dob']}, chart ID {x['emr_id'] or 'not saved'} ({x['status']})" for i, x in enumerate(notes)) or "none"
         ags = await db.agencies.find({"user_id": uid}).to_list(20)
         emrs = "\n".join(f"{i + 1}. {a.get('name')} ({a.get('emr_name') or 'EMR'}): {login_url_of(a) or 'no address'}, saved login: {'yes' if a.get('emr_password_enc') else 'no'}"
                          for i, a in enumerate(ags)) or "none"
@@ -514,10 +554,22 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
                 return no("never write note text yourself")
             act = {"action": "type", "value": A.render(raw, ctx) if job else raw, "raw": raw, "exact": "note.text" in raw}
             if act["exact"]:
-                await db.jobs.update_one({"id": job["id"]}, {"$set": {"typed": True}})
                 c = ctx["client"]
-                act["ask"] = (f"Type the approved note into the chart open on screen? Check it is {c['first_name']} {c['last_name']}, "
-                              f"date of birth {c['dob']}, EMR ID {c.get('emr_id') or 'not set'}.")
+                # The system reads the open chart's header itself and compares it with the client's record before the note is typed.
+                try:
+                    seen = await vision_json("You read the patient header of the chart that is open on an EMR screen. Report only what is visibly printed.",
+                                             'Return {"name": "patient name or null", "dob": "date of birth exactly as shown or null", "ids": ["every chart / client / patient ID number shown for this patient"]}.', sc.shot)
+                    missing = identity(f"{seen.get('name') or ''} | {seen.get('dob') or ''} | {' '.join(str(i) for i in seen.get('ids') or [])}", c)
+                except HTTPException:
+                    raise
+                except Exception:
+                    logger.exception("chart header read failed")
+                    missing = ["a readable chart header"]
+                if missing:
+                    return no("the chart on screen does not show this client's " + ", ".join(missing) + ". Nothing was typed. Open the right client's chart (search by last name) and try again")
+                await db.jobs.update_one({"id": job["id"]}, {"$set": {"typed": True}})
+                if job.get("supervised"):
+                    act["ask"] = (f"The chart matches {c['first_name']} {c['last_name']}, date of birth {A.us(c['dob'])}, ID {c.get('emr_id')}. Type the approved note into it?")
             return go(act)
         if a in ("type_username", "type_password"):
             if job:
@@ -551,6 +603,14 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
             act["ask"] = f"Type your saved {ag.get('name')} login into this page ({urlparse(sc.url).hostname or 'this page'})? It is not the address saved for that agency."
         await audit(uid, "emr_login.use", ag["id"])
         return go(act)
+    if a == "chart_open":
+        if not job:
+            return no("only while a note is being entered; use send_note")
+        missing = identity(sc.text, ctx["client"])
+        if missing:
+            return no("the screen does not show this client's " + ", ".join(missing) + ". Open the right chart first (find_client, or search by last name and open the matching row)")
+        return {"feedback": "chart_open -> identity confirmed: name, date of birth and EMR/Chart ID on screen match the client's record. Continue with the note.",
+                "flags": ["client_ok"], "learned": learned}
     if a == "find_client":
         return go({"action": "find_client", "client": ctx["client"], "note": ctx["note"]}) if job else no("only while a note is being entered; use send_note")
     if a not in ("click", "fill", "select", "check", "upload_signature") or not isinstance(idx, int) or not 0 <= idx < min(len(sc.els), 160):
@@ -559,10 +619,10 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
     name = str(e.get("label") or e.get("text") or e.get("placeholder") or e.get("name") or "")[:60]
     act = {"action": a, "index": idx, "name": name}
     if job and not flags.get("client_ok"):
-        if a != "click":
-            return no("open the client's chart with find_client first")
-        if ctx["client"]["last_name"].lower() in f"{name} {e.get('row', '')}".lower():
-            return no("never pick a client yourself, use find_client")
+        if a != "click" and not (a == "fill" and "{{" not in raw and len(raw) <= 60 and e.get("type") != "password"):
+            return no("the client's chart is not confirmed yet: use find_client, or search by last name, open the matching row and use chart_open")
+        if a == "click" and re.search(r"save|finali[sz]e|approve|\bsign\b(?! ?(in|on|out|up))", name, re.I):
+            return no("nothing may be saved or signed before the client's chart is confirmed with find_client or chart_open")
     if a == "click" and DANGER.search(name):
         return no("that control could remove or discard a record")
     if a in ("fill", "select"):
