@@ -188,7 +188,11 @@ export function useDesktopAgent() {
       const r = await bridge().update();
       const text = { restarting: `Restarting to install version ${r.version}…`, downloading: `Version ${r.version} is downloading. Choose Check for updates again in a minute to install it.`,
         current: `You have the latest version (${r.version}).`, busy: "An update is ready. Finish the current note first, then check again.",
-        manual: "Automatic updates work in the installed Windows app. On Mac, download the new version from notabh.com/desktop.", failed: "Couldn't check for updates just now. Try again later." }[r.state];
+        manual: "Automatic updates work in the installed Windows app. On Mac, download the new version from notabh.com/desktop.", failed: {
+          "no-address": `This installed copy (${r.version}) was built without an update address, so it can't update itself. Download and install the newest build once; after that it updates on its own.`,
+          "not-found": `No update files were found (you have ${r.version}). Either the latest GitHub build didn't finish, or the GitHub repo is private. Check that the newest run is green and the repo is public.`,
+          offline: "Couldn't reach the update server. Check your internet connection and try again.",
+        }[r.reason] || `Couldn't check for updates (you have ${r.version}).${r.detail ? ` Details: ${r.detail}` : ""}` }[r.state];
       push(r.state === "failed" ? "error" : "info", text);
     } catch (e) { push("error", errMsg(e)); }
   };

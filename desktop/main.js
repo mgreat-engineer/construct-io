@@ -234,8 +234,10 @@ ipcMain.handle('update', async (e) => {
     const r = await autoUpdater.checkForUpdates();
     const newer = r && r.updateInfo && r.updateInfo.version !== app.getVersion();
     return { state: newer ? 'downloading' : 'current', version: newer ? r.updateInfo.version : app.getVersion() };
-  } catch {
-    return { state: 'failed', version: app.getVersion() };
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    const reason = /app-update\.yml|ENOENT/i.test(msg) ? 'no-address' : /\b404\b|not found|latest\.yml/i.test(msg) ? 'not-found' : /ENOTFOUND|ETIMEDOUT|ECONNRE|net::|network/i.test(msg) ? 'offline' : 'other';
+    return { state: 'failed', reason, detail: msg.replace(/https?:\/\/\S+/g, '[address]').slice(0, 200), version: app.getVersion() };
   }
 });
 
