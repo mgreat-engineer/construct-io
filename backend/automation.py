@@ -394,8 +394,42 @@ async def build_ctx(job):
     return ctx, u
 
 
+MAX_ATTEMPTS = 3
+
+
+def typed(job: dict) -> bool:
+    """Whether any of the approved note text may already have reached the EMR in this run."""
+    if job.get("typed") or job.get("result") in ("entered", "signed"):
+        return True
+    if job.get("mode") == "agent":
+        return False
+    at = next((k for k, s in enumerate(job.get("steps") or []) if "note.text" in str(s.get("value", ""))), None)
+    cur = job.get("current_step")
+    return at is not None and cur is not None and cur >= at
+
+
+async def requeue(job_id: str, why: str) -> bool:
+    """Self-repair: a run that broke before any note text reached the EMR goes back in the queue and starts clean, at most twice."""
+    job = await db.jobs.find_one({"id": job_id}, {"_id": 0})
+    if not job or not job.get("note_id") or job.get("test") or job.get("cancel") or typed(job) or job.get("attempt", 1) >= MAX_ATTEMPTS:
+        return False
+    n = await db.notes.find_one({"id": job["note_id"]}, {"status": 1})
+    if not n or n.get("status") != "approved":
+        return False
+    await db.jobs.update_one({"id": job_id}, {"$set": {"status": "failed", "finished_at": now(), "error": f"{why} Nothing was entered. Trying again automatically."}})
+    await job_log(job_id, "heal", f"{why} Nothing was entered, so this note is being tried again.")
+    keep = ("guide", "supervised", "user_id", "agency_id", "note_id", "note_version", "client_id", "kind", "skill_id", "skill_version", "steps", "mode", "healed")
+    await db.jobs.insert_one({**{k: job.get(k) for k in keep}, "id": new_id(), "attempt": job.get("attempt", 1) + 1, "first": True, "status": "queued",
+                              "steps_log": [], "created_at": now()})
+    await set_note_entry(job["note_id"], "queued")
+    manager.notify(job["user_id"], {"t": "jobs"})
+    return True
+
+
 async def finish_job(job, final):
     job_id = job["id"]
+    if final == "failed" and await requeue(job_id, "The run was interrupted."):
+        return "queued"
     await db.jobs.update_one({"id": job_id}, {"$set": {"status": final, "finished_at": now()}})
     manager.notify(job["user_id"], {"t": "jobs"})
     if job.get("note_id"):
@@ -544,6 +578,8 @@ async def reap_jobs():
     stale = await db.jobs.find({"status": {"$in": LIVE}, "$or": [{"runner": {"$ne": "desktop"}, "pod_id": {"$nin": alive}},
                                                                  {"runner": "desktop", "desktop_beat": {"$lt": old}}]}, {"id": 1, "note_id": 1}).to_list(200)
     for j in stale:
+        if await requeue(j["id"], "The run was interrupted."):
+            continue
         await db.jobs.update_one({"id": j["id"], "status": {"$in": LIVE}}, {"$set": {"status": "needs_attention", "error": "Interrupted. Check the EMR before trying again."}})
         if j.get("note_id"):
             await db.notes.update_one({"id": j["note_id"], "entry_status": "running"}, {"$set": {"entry_status": "needs_attention"}})

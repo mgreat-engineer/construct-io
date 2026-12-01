@@ -74,7 +74,7 @@ def public_agency(a: dict) -> dict:
 
 
 async def verified_emr(emr_key: str, user_id: str) -> bool:
-    q = {"emr_key": emr_key, "kind": "entry", "$or": [{"owner": "admin", "published_snapshot": {"$ne": None}}, {"owner": user_id, "last_test_passed": True}]}
+    q = {"emr_key": emr_key, "kind": "entry", "owner": "admin", "published_snapshot": {"$ne": None}}
     return await db.skills.find_one(q) is not None
 
 

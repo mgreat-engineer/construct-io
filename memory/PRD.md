@@ -196,6 +196,15 @@
 - Verified by API: writing save/try, generation events + unique field, forced copy rewritten once and no longer close, reopen cancels a waiting job, worker 403 on skills, publish gate 0 vs 3 runs; backend suites pass (tests updated: skill building is admin-only). NOT verified: supervised run end to end (needs a real EMR + desktop build), 3-rewrite warning path on a real note
 - Not built (later phases): skill health/auto-pause, worker notification when a waiting EMR gets its skill (worker presses Send to EMR), teaching the writer from pasted examples
 
+## Implemented (2026-12): self-repair for the writer and the EMR agent
+- core.llm_retry: every model call (text, JSON, vision) is retried on error, timeout or empty reply (llm_text 3 tries, llm_json/vision_json 3 parse rounds x 2 tries)
+- Note writing (routes_notes.generate): stream broke/empty -> SSE `retrying`, note written again in one piece; 60s per-token timeout; failed or dropped writing is removed from ai_usage; error keeps the earlier text. NoteComposer retries a dropped connection once and reloads the saved text on failure. Reopen clears entry_message
+- Jobs (automation.typed, requeue, MAX_ATTEMPTS=3): a run that ends `failed` or is interrupted (desktop closed, lost connection) goes back in the queue only if no note text was typed yet; never after text was typed, never for deliberate safety stops (needs_attention), max 3 attempts. job.typed is set when the agent is handed the note text; skill mode uses current_step vs the first note.text step
+- POST /api/desktop/jobs/{id}/heal: a taught step that no longer matches the screen (not found / disappeared / wrong landing / missing choice) switches the run to by-sight mode following the same admin skill as a guide, once, only before typing; skill.healed_runs counted
+- Agent loop (frontend/src/lib/desktopAgent.js, no desktop rebuild needed): observe / agent turn / finish retried over lost connections (2s, 5s, 12s); act() exceptions become feedback; repeating the same action gets one RECOVER nudge before stopping; 8 failed actions in a row stop; MAX_TURNS 60. Server answers the model's first two `stuck` reports with recovery instructions
+- Admin-only know-how: core.emr_tips uses only facts taught by admins; workers' chat remarks are no longer saved to emr_knowledge or used in jobs (desktop.py, agent.py, browser.py); agency `verified` counts only admin-published skills
+- Checked with backend/tests/heal_check.py (run: python tests/heal_check.py) + 52 regression tests. NOT checked: the desktop loop changes inside the Electron app on a real EMR
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

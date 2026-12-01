@@ -104,12 +104,16 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
     genRef.current = true;
     setGen(true);
     setF((x) => ({ ...x, text: "" }));
-    try {
+    const final = (msg) => Object.assign(new Error(msg), { final: true });
+    const write = async () => {
       const res = await fetch(`${API}/notes/${noteId}/generate`, { method: "POST", headers: { Authorization: `Bearer ${await getToken()}` } });
-      if (!res.ok) throw new Error((await res.json()).detail || "Writing failed");
+      if (!res.ok) {
+        const msg = (await res.json().catch(() => ({}))).detail || "Writing failed";
+        throw res.status < 500 ? final(msg) : new Error(msg);
+      }
       const reader = res.body.getReader();
       const dec = new TextDecoder();
-      let b = "", full = "";
+      let b = "", full = "", finished = false;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -120,14 +124,22 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
           if (!p.startsWith("data: ")) continue;
           const d = JSON.parse(p.slice(6));
           if (d.t) { full += d.t; setF((x) => ({ ...x, text: full })); }
+          if (d.retrying) { full = ""; setF((x) => ({ ...x, text: "" })); }
           if (d.checking) setChecking(true);
           if (d.replace) { full = d.replace; setF((x) => ({ ...x, text: full })); }
-          if (d.error) toast.error(d.error);
+          if (d.error) throw final(d.error);
+          if (d.done) finished = true;
         }
       }
+      if (!finished) throw new Error("The connection dropped while writing. Try again.");
+    };
+    try {
+      // A dropped connection is tried once more on its own before the worker is asked to do anything.
+      try { await write(); } catch (e) { if (e.final) throw e; setChecking(false); setF((x) => ({ ...x, text: "" })); await write(); }
       await load();
       setSaved("Saved");
-    } catch (e) { toast.error(e.message); } finally { genRef.current = false; setGen(false); setChecking(false); reload().catch(() => {}); }
+    } catch (e) { toast.error(e.message); await load().catch(() => {}); }
+    finally { genRef.current = false; setGen(false); setChecking(false); reload().catch(() => {}); }
   };
 
   const approve = async () => {

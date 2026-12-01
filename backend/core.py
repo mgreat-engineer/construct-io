@@ -1,5 +1,6 @@
 import os
 import re
+import asyncio
 import json
 import uuid
 import logging
@@ -303,9 +304,36 @@ def _chat(system: str):
     return LlmChat(api_key=os.environ.get("OPENAI_API_KEY") or LLM_KEY, session_id=new_id(), system_message=system).with_model(*MODEL)
 
 
-async def llm_text(system: str, prompt: str) -> str:
+async def llm_retry(ask, tries: int = 3) -> str:
+    """The model now and then times out, is briefly overloaded or returns nothing; ask again before giving up."""
+    err = None
+    for i in range(tries):
+        try:
+            out = await asyncio.wait_for(ask(), timeout=150)
+            if out and out.strip():
+                return out.strip()
+            err = ValueError("The model returned nothing")
+        except HTTPException:
+            raise
+        except Exception as e:
+            err = e
+        logger.warning("LLM call failed (%s), try %s of %s", str(err)[:160], i + 1, tries)
+        if i < tries - 1:
+            await asyncio.sleep(2 * (i + 1))
+    raise err
+
+
+async def llm_text(system: str, prompt: str, tries: int = 3) -> str:
     from emergentintegrations.llm.chat import UserMessage
-    return (await _chat(system).send_message(UserMessage(text=prompt))).strip()
+    return await llm_retry(lambda: _chat(system).send_message(UserMessage(text=prompt)), tries)
+
+
+async def emr_tips(site: str) -> list[str]:
+    """What the administrator taught about an EMR. Workers' own remarks are never used to work the EMR."""
+    if not site:
+        return []
+    ids = [u["user_id"] async for u in db.users.find({"role": "admin"}, {"user_id": 1})]
+    return [f["text"] for f in await db.emr_knowledge.find({"user_id": {"$in": ids}, "site": site}).sort("at", 1).to_list(40)]
 
 
 async def llm_stream(system: str, prompt: str):
@@ -319,13 +347,13 @@ async def llm_stream(system: str, prompt: str):
 
 async def llm_json(system: str, prompt: str):
     # The model now and then returns nothing or broken JSON; ask once more before giving up.
-    for attempt in (1, 2):
-        raw = await llm_text(system + "\nRespond with valid JSON only, no prose, no code fences.", prompt)
+    for attempt in (1, 2, 3):
+        raw = await llm_text(system + "\nRespond with valid JSON only, no prose, no code fences.", prompt, 2)
         m = re.search(r"(\{.*\}|\[.*\])", raw, re.S)
         try:
             return json.loads(m.group(1) if m else raw)
         except ValueError:
-            if attempt == 2:
+            if attempt == 3:
                 raise
             logger.warning("LLM returned no usable JSON, retrying")
 

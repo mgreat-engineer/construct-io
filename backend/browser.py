@@ -483,7 +483,8 @@ async def ask(body: AskIn, m: dict = Depends(pro)):
         except Exception:
             screen = "The page could not be read right now."
     site = site_key(s)
-    facts = await db.emr_knowledge.find({"user_id": m["user_id"], "site": site}, {"_id": 0}).sort("at", 1).to_list(40)
+    from core import emr_tips
+    facts = [{"text": t} for t in await emr_tips(site)]
     hist = await db.assistant_msgs.find({"user_id": m["user_id"], "session_id": body.session_id}, {"_id": 0}).sort("at", 1).to_list(200)
     talk = "\n".join(f"{h['role']}: {h['text'][:600]}" for h in hist[-8:]) or "none"
     try:
@@ -498,7 +499,7 @@ async def ask(body: AskIn, m: dict = Depends(pro)):
     for role, text in (("worker", q), ("assistant", answer)):
         await db.assistant_msgs.insert_one({"id": new_id(), "user_id": m["user_id"], "session_id": body.session_id, "role": role, "text": text, "at": now()})
     learned = None
-    if isinstance(learn, str) and learn.strip():
+    if m["role"] == "admin" and isinstance(learn, str) and learn.strip():
         learned = {"id": new_id(), "user_id": m["user_id"], "site": site, "text": learn.strip()[:300], "at": now()}
         await db.emr_knowledge.insert_one(dict(learned))
     return {"answer": answer, "learned": learned}

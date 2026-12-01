@@ -288,30 +288,47 @@ async def generate(nid: str, m: dict = Depends(worker)):
     if await db.ai_usage.count_documents({"user_id": m["user_id"], "month": month}) >= NOTE_LIMIT:
         raise HTTPException(429, f"Monthly limit of {NOTE_LIMIT} AI notes reached")
     system, prompt, taught, _ = await build_prompt(n, m)
-    await db.ai_usage.insert_one({"user_id": m["user_id"], "month": month, "note_id": nid, "at": now()})
+    use_id = new_id()
+    await db.ai_usage.insert_one({"id": use_id, "user_id": m["user_id"], "month": month, "note_id": nid, "at": now()})
 
     async def gen():
-        full = ""
+        full, rewrites, close = "", 0, False
         try:
-            async for tok in llm_stream(system, prompt):
-                full += tok
-                yield f"data: {json.dumps({'t': tok})}\n\n"
-        except Exception as e:
-            logger.exception("generate failed")
-            yield f"data: {json.dumps({'error': 'Writing failed. Try again.'})}\n\n"
-            return
-        full = full.strip()
-        rewrites, close = 0, False
-        try:
+            try:
+                it = llm_stream(system, prompt).__aiter__()
+                while True:
+                    try:
+                        tok = await asyncio.wait_for(it.__anext__(), 60)
+                    except StopAsyncIteration:
+                        break
+                    full += tok
+                    yield f"data: {json.dumps({'t': tok})}\n\n"
+            except Exception:
+                logger.exception("note stream broke; writing it again")
+                full = ""
+            if len(full.strip()) < 40:
+                # The stream broke or came back empty: write the note again in one piece instead of failing.
+                yield f"data: {json.dumps({'retrying': True})}\n\n"
+                full = await llm_text(system, prompt)
+                yield f"data: {json.dumps({'replace': full})}\n\n"
+            full = full.strip()
             yield f"data: {json.dumps({'checking': True})}\n\n"
-            full, rewrites, close = await make_unique(full, n, taught, system, prompt)
-        except Exception:
-            logger.exception("similarity check failed")
-        if rewrites:
-            yield f"data: {json.dumps({'replace': full})}\n\n"
-        await db.notes.update_one({"id": nid}, {"$set": {"text": full, "updated_at": now(), "unique": {"rewrites": rewrites, "close": close}},
-                                                "$push": {"versions": {"v": len(n["versions"]) + 1, "text": full, "source": "ai", "at": now()}}})
-        yield f"data: {json.dumps({'done': True})}\n\n"
+            try:
+                full, rewrites, close = await make_unique(full, n, taught, system, prompt)
+            except Exception:
+                logger.exception("similarity check failed")
+            if rewrites:
+                yield f"data: {json.dumps({'replace': full})}\n\n"
+            await db.notes.update_one({"id": nid}, {"$set": {"text": full, "updated_at": now(), "unique": {"rewrites": rewrites, "close": close}},
+                                                    "$push": {"versions": {"v": len(n["versions"]) + 1, "text": full, "source": "ai", "at": now()}}})
+            yield f"data: {json.dumps({'done': True})}\n\n"
+        except (Exception, asyncio.CancelledError, GeneratorExit) as e:
+            # A note that was not written does not count against the monthly limit.
+            await db.ai_usage.delete_one({"id": use_id})
+            if not isinstance(e, Exception):
+                raise
+            logger.exception("generate failed")
+            yield f"data: {json.dumps({'error': 'Writing did not finish after several tries. Your earlier text is kept. Try again in a minute.'})}\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -370,7 +387,7 @@ async def reopen(nid: str, m: dict = Depends(worker)):
     await db.jobs.update_many({"note_id": nid, "status": "queued"}, {"$set": {"status": "cancelled", "finished_at": now(), "error": "Note reopened by the worker"}})
     if await db.jobs.find_one({"note_id": nid, "status": {"$in": ["running", "needs_input", "paused"]}}):
         raise HTTPException(409, "This note is being entered right now")
-    await db.notes.update_one({"id": nid}, {"$set": {"status": "draft", "entry_status": None}})
+    await db.notes.update_one({"id": nid}, {"$set": {"status": "draft", "entry_status": None, "entry_message": None}})
     await audit(m["user_id"], "note.reopen", nid)
     return {"ok": True}
 

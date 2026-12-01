@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import automation as A
-from core import APP_NAME, DEMO_EMR_KEY, put_object, db, now, new_id, pro, require_role, get_object, audit, llm_json, logger, is_demo, decrypt
+from core import APP_NAME, DEMO_EMR_KEY, put_object, db, now, new_id, pro, require_role, get_object, audit, llm_json, llm_retry, emr_tips, logger, is_demo, decrypt
 from browser import site_of, login_url_of, target_of
 
 router = APIRouter(prefix="/api/desktop")
@@ -144,6 +144,19 @@ async def finish(jid: str, body: FinishIn, m: dict = Depends(pro)):
     return {"status": await A.finish_job(job, body.status)}
 
 
+@router.post("/jobs/{jid}/heal")
+async def heal(jid: str, m: dict = Depends(pro)):
+    """A taught step no longer matches the EMR screen: carry on by sight, following the same administrator skill, as long as no note text was typed yet."""
+    job = await mine(jid, m)
+    if job["status"] not in A.LIVE or job.get("healed") or job.get("mode") == "agent" or job.get("test") or not job.get("steps") or A.typed(job):
+        return {"ok": False}
+    guide = [{"action": s.get("action"), "target": s.get("target"), "value": s.get("value"), "why": s.get("note"), "mark": s.get("mark")} for s in job["steps"]]
+    await db.jobs.update_one({"id": jid}, {"$set": {"mode": "agent", "guide": guide, "healed": True, "desktop_beat": now()}})
+    await A.job_log(jid, "heal", "A taught step didn't match the EMR screen. Continuing by sight, following the same skill.")
+    await db.skills.update_one({"id": job.get("skill_id")}, {"$inc": {"healed_runs": 1}, "$set": {"last_healed_at": now()}})
+    return {"ok": True}
+
+
 # ---------------- chat agent: the worker types a command, the agent works the EMR page in notaBH Desktop ----------------
 DANGER = re.compile(r"delete|remove|discard|void|archive", re.I)
 SIGNED = re.compile(r"(?<!not )(?<!be )(?<!un)\bsigned\b(?! (in|on|out|up)\b)", re.I)
@@ -226,10 +239,20 @@ async def vision_json(system: str, prompt: str, shot: str) -> dict:
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
         raise HTTPException(503, "This EMR screen is a picture and needs the vision agent. The OpenAI key isn't set up yet.")
-    chat = LlmChat(api_key=key, session_id=new_id(), system_message=system + "\nRespond with valid JSON only, no prose, no code fences.").with_model(*VISION_MODEL)
-    raw = await chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(image_base64=shot)]))
-    mt = re.search(r"\{.*\}", raw, re.S)
-    return json.loads(mt.group(0) if mt else raw)
+    def ask():
+        chat = LlmChat(api_key=key, session_id=new_id(), system_message=system + "\nRespond with valid JSON only, no prose, no code fences.").with_model(*VISION_MODEL)
+        return chat.send_message(UserMessage(text=prompt, file_contents=[ImageContent(image_base64=shot)]))
+    for attempt in (1, 2, 3):
+        raw = await llm_retry(ask, 2)
+        mt = re.search(r"\{.*\}", raw, re.S)
+        try:
+            out = json.loads(mt.group(0) if mt else raw)
+            if isinstance(out, dict):
+                return out
+        except ValueError:
+            pass
+        logger.warning("vision returned no usable JSON, try %s", attempt)
+    raise ValueError("vision returned no usable JSON")
 
 
 def zoom(shot: str, size: list[int], x: float, y: float, w: int, h: int, k: int, box=None):
@@ -367,8 +390,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         await save("worker", q)
     text, flags, signed, notes = A.norm(sc.text), body.flags, False, []
     here = site(sc.url) if sc.url.startswith("http") else ""
-    facts = await db.emr_knowledge.find({"user_id": uid, "site": here}, {"_id": 0}).sort("at", 1).to_list(40) if here else []
-    tips = "What the worker has taught you about this EMR:\n" + ("\n".join(f"- {f['text']}" for f in facts) or "nothing yet") + "\n"
+    tips = "What the administrator has taught you about this EMR:\n" + ("\n".join(f"- {t}" for t in await emr_tips(here)) or "nothing yet") + "\n"
     acts = "Your actions so far for this request:\n" + ("\n".join(body.history[-10:]) or "none") + "\n"
     if job:
         c, n = ctx["client"], ctx["note"]
@@ -421,7 +443,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         logger.exception("desktop agent failed")
         raise HTTPException(502, "The agent couldn't read the screen just now. Try again.")
     learned = None
-    if not job and isinstance(out.get("learn"), str) and out["learn"].strip() and here:
+    if not job and m["role"] == "admin" and isinstance(out.get("learn"), str) and out["learn"].strip() and here:
         learned = {"id": new_id(), "user_id": uid, "site": here, "text": out["learn"].strip()[:300], "at": now()}
         await db.emr_knowledge.insert_one(dict(learned))
         learned = learned["text"]
@@ -443,6 +465,11 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
             return go({"action": "confirm_done", "ask": "Does your EMR show this note saved and signed?"})
         if a == "done":
             return await end(say or "Entered and signed in the EMR.", "verified") if signed else no("the screen does not show the note as signed yet")
+        if a == "stuck" and sum(1 for h in body.history if "you reported being stuck" in h) < 2:
+            # Do not give up at the first obstacle: look again and get back on track.
+            return {"feedback": f"RECOVER: you reported being stuck ({say[:160]}). Do not stop yet. Close any popup or message, wait if the page is loading, scroll to look for "
+                                "the control, go back one screen, or open the EMR sign-in address again and continue from there. Never enter the note text a second time "
+                                "if it is already in the form. Report stuck again only if none of that works.", "learned": learned}
         return await end(say or "I couldn't continue safely. Check the EMR before trying again.", "needs_attention")
     if a == "send_note":
         try:
@@ -487,6 +514,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
                 return no("never write note text yourself")
             act = {"action": "type", "value": A.render(raw, ctx) if job else raw, "raw": raw, "exact": "note.text" in raw}
             if act["exact"]:
+                await db.jobs.update_one({"id": job["id"]}, {"$set": {"typed": True}})
                 c = ctx["client"]
                 act["ask"] = (f"Type the approved note into the chart open on screen? Check it is {c['first_name']} {c['last_name']}, "
                               f"date of birth {c['dob']}, EMR ID {c.get('emr_id') or 'not set'}.")
@@ -547,6 +575,8 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         act["value"] = A.render(raw, ctx) if job else raw
         act["raw"] = raw
         act["exact"] = "note.text" in raw
+        if job and act["exact"]:
+            await db.jobs.update_one({"id": job["id"]}, {"$set": {"typed": True}})
     if a == "upload_signature":
         if not job:
             return no("only while a note is being entered")

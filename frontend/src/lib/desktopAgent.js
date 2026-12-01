@@ -8,7 +8,11 @@ const sessionId = () => {
   if (!s) { s = crypto.randomUUID(); sessionStorage.setItem(SID_KEY, s); }
   return s;
 };
-const MAX_TURNS = 45;
+const MAX_TURNS = 60;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const transient = (e) => !e?.response || e.response.status >= 500 || e.response.status === 429;
+// A taught step that no longer matches the screen can be recovered by sight; sign-in and client-identity stops cannot.
+const HEALABLE = /Couldn't find “|disappeared before|would have landed on|isn't a choice in|Couldn't open the EMR address/;
 
 export function useDesktopAgent() {
   const api = useApi();
@@ -62,18 +66,30 @@ export function useDesktopAgent() {
     answer.current?.(false); answer.current = null;
   };
 
+  // Lost connections and brief server trouble are waited out and tried again instead of ending the run.
+  const steady = useCallback(async (fn) => {
+    for (let i = 0; ; i++) {
+      try { return await fn(); } catch (e) {
+        if (i >= 3 || !transient(e) || stopped.current) throw e;
+        if (i === 0) push("info", "Lost contact for a moment. Trying again.");
+        await pause([2000, 5000, 12000][i]);
+      }
+    }
+  }, [push]);
+  const act = (a) => bridge().act(a).catch((e) => ({ ok: false, msg: `FAILED, ${String(e?.message || e).slice(0, 120)}` }));
+
   const loop = useCallback(async (message, jb) => {
     const history = [];
     const flags = {};
     const trail = [];
     let url = "";
     setSaveable(null);
-    let msg = message, last = "", same = 0, result = null, error = "", start = false;
+    let msg = message, last = "", same = 0, result = null, error = "", start = false, nudged = false, bad = 0;
     try {
       for (let turn = 1; turn <= MAX_TURNS && !stopped.current; turn++) {
-        const screen = await bridge().observe();
+        const screen = await steady(() => bridge().observe());
         url = screen.url || url;
-        const { data } = await api.post("/desktop/agent", { session_id: sessionId(), message: msg, job_id: jb?.id || null, screen, history, flags });
+        const { data } = await steady(() => api.post("/desktop/agent", { session_id: sessionId(), message: msg, job_id: jb?.id || null, screen, history, flags }));
         msg = "";
         if (stopped.current) break;
         if (data.done) { push("assistant", data.say, { learned: data.learned }); result = data.status; start = !!data.start; break; }
@@ -82,16 +98,25 @@ export function useDesktopAgent() {
         const sig = JSON.stringify([a.kind || a.action, a.index, a.secret ? "" : a.value, a.x, a.y, screen.url]);
         same = sig === last ? same + 1 : 0;
         last = sig;
-        if (same >= (screen.shot ? 3 : 2)) { error = "I got stuck on this screen. Check the EMR, or tell me what to do next."; result = "needs_attention"; break; }
+        if (same >= (screen.shot ? 3 : 2)) {
+          if (nudged) { error = "I got stuck on this screen. Check the EMR, or tell me what to do next."; result = "needs_attention"; break; }
+          // First time round: don't stop, tell the agent it is going in circles and let it find another way.
+          nudged = true; same = 0; last = "";
+          push("info", "That isn't working. Looking for another way.");
+          history.push(`${turn}. RECOVER: the same action was repeated and the screen did not move on. Do NOT repeat it. Close any popup, scroll, go back one screen or reach the control another way.`);
+          continue;
+        }
         push("step", data.say);
         if (jb) report(jb.id, { level: "step", msg: data.say, step: turn });
-        let res = await bridge().act(a);
+        let res = await act(a);
         // A published skill runs without asking; supervised runs, improvised runs and typed commands ask before Save and Sign.
-        if (res.confirm && !res.ask && jb && jb.guided && !jb.supervised) res = await bridge().act({ ...a, confirmed: true });
+        if (res.confirm && !res.ask && jb && jb.guided && !jb.supervised) res = await act({ ...a, confirmed: true });
         if (res.confirm) {
           if (!(await confirm(res.ask || `Press “${res.confirm}” in your EMR?`))) { if (!stopped.current) { error = res.ask ? "Stopped. Nothing more was done." : `Stopped before pressing “${res.confirm}”. Nothing was pressed.`; result = "cancelled"; } break; }
-          res = await bridge().act({ ...a, confirmed: true });
+          res = await act({ ...a, confirmed: true });
         }
+        bad = res.ok ? 0 : bad + 1;
+        if (bad >= 8 && !res.fatal) { error = "Too many actions in a row did not work. Check the EMR before trying again."; result = "needs_attention"; break; }
         (res.flags || []).forEach((f) => { flags[f] = true; });
         if (["click", "click_at"].includes(a.action) && res.msg && !res.fatal) {
           // Every click is checked; the worker sees the result of the check.
@@ -113,11 +138,12 @@ export function useDesktopAgent() {
     if (jb) {
       await sending.current;
       const status = ["verified", "needs_attention", "failed", "cancelled"].includes(result) ? result : "needs_attention";
-      await api.post(`/desktop/jobs/${jb.id}/finish`, { status, error: status === "verified" ? "" : error }).catch(() => {});
+      const fin = await steady(() => api.post(`/desktop/jobs/${jb.id}/finish`, { status, error: status === "verified" ? "" : error })).catch(() => null);
+      if (fin?.data.status === "queued") push("info", "Nothing was entered, so this note is being tried again from the start.");
       if (status === "verified") push("ok", `${jb.client.first_name} ${jb.client.last_name}: entered, signed and verified`);
     }
     return start;
-  }, [api, push, report, confirm]);
+  }, [api, push, report, confirm, steady]);
 
   const run = useCallback(async (fn) => {
     if (working.current) return;
@@ -139,12 +165,21 @@ export function useDesktopAgent() {
     const who = `${jb.client.first_name} ${jb.client.last_name}`;
     push("info", jb.supervised ? `Supervised run for ${who}: I'll ask before every Save and Sign` : `Entering the note for ${who}`);
     if (jb.mode === "agent") { await loop("", jb); return true; }
-    const res = await bridge().run(jb);
+    const res = await bridge().run(jb).catch((e) => ({ status: "failed", error: `Unexpected problem: ${String(e?.message || e).slice(0, 160)}` }));
     await sending.current;
-    await api.post(`/desktop/jobs/${jb.id}/finish`, { status: res.status, error: res.error || "" });
+    if (res.status !== "verified" && res.status !== "cancelled" && HEALABLE.test(res.error || "")) {
+      const h = await steady(() => api.post(`/desktop/jobs/${jb.id}/heal`)).catch(() => null);
+      if (h?.data.ok) {
+        push("info", "A taught step didn't match the EMR screen. Continuing by sight, following the same skill.");
+        await loop("", { ...jb, mode: "agent", guided: true });
+        return true;
+      }
+    }
+    const fin = await steady(() => api.post(`/desktop/jobs/${jb.id}/finish`, { status: res.status, error: res.error || "" }));
+    if (fin.data.status === "queued") push("info", "Nothing was entered, so this note is being tried again from the start.");
     if (res.status === "verified") push("ok", `${who}: entered, signed and verified`);
     return true;
-  }).catch((e) => push("error", errMsg(e))), [api, loop, push, run]);
+  }).catch((e) => push("error", errMsg(e))), [api, loop, push, run, steady]);
   tickRef.current = tick;
   useEffect(() => { tick(); const t = setInterval(tick, 4000); return () => clearInterval(t); }, [tick]);
 
