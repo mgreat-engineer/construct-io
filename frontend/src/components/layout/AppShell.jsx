@@ -48,7 +48,7 @@ export default function AppShell({ children }) {
   // The workspace (assistant + EMR browser) lives in the desktop app and opens only to submit notes.
   const openWorkspace = () => (window.notabhDesktop ? window.notabhDesktop.workspace(true) : navigate("/desktop"));
   const extra = [
-    ...(me?.is_pro ? [{ to: "/skills", label: "Skills", icon: Sparkles }] : []),
+    ...(me?.role === "admin" ? [{ to: "/skills", label: "Skills", icon: Sparkles }] : []),
     { to: "/settings", label: "Settings", icon: Settings },
     ...(me?.role === "admin" ? [{ to: "/admin", label: "Admin", icon: Shield }] : []),
   ];

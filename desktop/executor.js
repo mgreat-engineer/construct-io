@@ -257,6 +257,8 @@ class Runner {
       if (!(await this.js('__nb.el.checked'))) await this.js('__nb.el.click()');
     } else if (a === 'click') {
       const pt = await this.find(tgt, 'click');
+      // Supervised runs (a skill version not yet published) stop for the administrator before every Save and Sign.
+      if (this.job.supervised && (st.mark || RISKY.test(tgt))) await this.waitForPerson(`Supervised run: about to press “${tgt}”. Continue?`);
       const c = await this.clickEl(pt);
       if (c.wrong) throw new StepError('needs_attention', `The click meant for “${tgt}” would have landed on “${c.wrong}”. Stopped before going further.`);
       if (c.gone) throw new StepError('needs_attention', `“${tgt}” disappeared before it could be clicked.`);

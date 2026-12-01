@@ -35,12 +35,12 @@ class TestSkillsBuildChat:
 
     @classmethod
     def teardown_class(cls):
-        pro = client_for("pro")
+        pro = client_for("admin")
         for sid in cls.created:
             _delete_skill(pro, sid)
 
     def test_chat_source_returns_draft_skill(self):
-        pro = client_for("pro")
+        pro = client_for("admin")
         body = {
             "source": "chat",
             "url": f"{EMR_URL}/home",
@@ -79,7 +79,7 @@ class TestSkillsBuildChat:
         assert submit_click.get("mark") == "entered", submit_click
 
     def test_chat_skill_stored_as_draft_and_listed(self):
-        pro = client_for("pro")
+        pro = client_for("admin")
         assert self.__class__.created, "previous test must have created a skill"
         sid = self.__class__.created[-1]
         r = pro.get(f"{API}/skills")
@@ -96,12 +96,12 @@ class TestSkillsBuildWatch:
 
     @classmethod
     def teardown_class(cls):
-        pro = client_for("pro")
+        pro = client_for("admin")
         for sid in cls.created:
             _delete_skill(pro, sid)
 
     def test_watch_source_returns_sanitized_steps(self):
-        pro = client_for("pro")
+        pro = client_for("admin")
         body = {
             "source": "watch",
             "events": [
@@ -137,7 +137,7 @@ class TestSkillsBuildWatch:
         assert any(s["action"] == "click" and "search" in (s.get("target") or "").lower() for s in steps), steps
 
     def test_watch_empty_events_422(self):
-        pro = client_for("pro")
+        pro = client_for("admin")
         r = pro.post(f"{API}/desktop/skills/build", json={"source": "watch", "events": [], "url": f"{EMR_URL}/home"})
         assert r.status_code == 422, r.text
 

@@ -85,7 +85,7 @@ async def claim(m: dict = Depends(pro)):
         steps = [{**st, "target": A.render(st.get("target", ""), ctx), "value": A.render(st.get("value", ""), ctx)} for st in job["steps"]]
         await audit(uid, "desktop.claim", job["id"])
         return {"job": {"id": job["id"], "mode": job.get("mode", "skill"), "steps": steps, "emr": ctx["emr"], "client": ctx["client"], "note": ctx["note"],
-                        "signature": base64.b64encode(sig).decode()}}
+                        "supervised": bool(job.get("supervised")), "guided": bool(job.get("guide")), "signature": base64.b64encode(sig).decode()}}
     return {"job": None}
 
 
@@ -454,7 +454,8 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
             st = await A.enqueue_note(full, await db.agencies.find_one({"id": full["agency_id"]}), m)
             await A.set_note_entry(n["id"], st)
             if st != "queued":
-                return await end(f"I can't send {n['who']}'s note yet: that agency's EMR login isn't connected in notaBH.", "done")
+                return await end(f"{n['who']}'s note is waiting: " + ("submission for this EMR is not set up yet. Your administrator has been told." if st == "no_skill"
+                                 else "that agency's EMR login isn't saved yet. Add it under Settings, Agencies."), "done")
         await db.jobs.update_one({"note_id": n["id"], "status": "queued"}, {"$set": {"first": True}})
         return {**await end(say or f"Starting {n['who']}'s note now.", "done"), "start": True}
     if a == "goto":
@@ -706,7 +707,7 @@ def save_shot(path: str, b64: str):
 
 
 @router.post("/skills/build")
-async def build_skill(request: Request, bg: bool = False, m: dict = Depends(pro)):
+async def build_skill(request: Request, bg: bool = False, m: dict = Depends(A.ADMIN)):
     """A Watch me recording or a successful chat run becomes a draft skill: what was clicked, where it is and why."""
     raw = await request.body()
     try:
@@ -742,7 +743,7 @@ BUILDS: set = set()
 
 
 @router.get("/skills/build/{bid}")
-async def build_status(bid: str, m: dict = Depends(pro)):
+async def build_status(bid: str, m: dict = Depends(A.ADMIN)):
     b = await db.skill_builds.find_one({"id": bid, "user_id": m["user_id"]}, {"_id": 0})
     if not b:
         raise HTTPException(404, "Not found")
@@ -803,7 +804,7 @@ async def make_skill(body: BuildIn, m: dict, key: str, steps: list[dict]) -> dic
 
 
 @router.get("/skills/{sid}/shots/{n}")
-async def step_shot(sid: str, n: int, m: dict = Depends(pro)):
+async def step_shot(sid: str, n: int, m: dict = Depends(A.ADMIN)):
     sk = await A.own_skill(sid, m)
     if not any((st.get("shot") or {}).get("n") == n for st in sk.get("steps") or []):
         raise HTTPException(404, "Not found")

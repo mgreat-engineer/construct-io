@@ -63,7 +63,7 @@ export const DesktopChat = () => {
         <p className="text-base font-semibold tracking-tight">notaBH<span className="text-primary">.</span></p>
         <div className="flex items-center gap-2">
           {waiting > 0 && <span className="text-xs text-muted-foreground whitespace-nowrap" data-testid="desktop-waiting">{waiting} waiting</span>}
-          {watching ? <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={stopWatch} data-testid="watch-stop-btn"><Square className="h-3 w-3 mr-1" />Stop ({watching.count})</Button>
+          {me?.role !== "admin" ? null : watching ? <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={stopWatch} data-testid="watch-stop-btn"><Square className="h-3 w-3 mr-1" />Stop ({watching.count})</Button>
             : <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={watch} data-testid="watch-me-btn"><Eye className="h-3.5 w-3.5 mr-1" />Watch me</Button>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-7 text-xs" data-testid="desktop-menu-btn">EMR</Button></DropdownMenuTrigger>
@@ -95,7 +95,7 @@ export const DesktopChat = () => {
             </div>
           </div>
         )}
-        {saveable && !busy && <Button size="sm" variant="outline" onClick={saveRun} data-testid="save-as-skill-btn"><Sparkles className="h-3.5 w-3.5 mr-1.5" />Save as skill</Button>}
+        {saveable && !busy && me?.role === "admin" && <Button size="sm" variant="outline" onClick={saveRun} data-testid="save-as-skill-btn"><Sparkles className="h-3.5 w-3.5 mr-1.5" />Save as skill</Button>}
         {watching && <p className="flex items-center gap-2 text-xs text-rose-600" data-testid="watching-banner"><span className="h-2 w-2 rounded-full bg-rose-600 animate-pulse" />Watching your clicks. Sign-in boxes are skipped; on picture screens sign in before pressing Watch me.</p>}
         <div ref={end} />
       </div>

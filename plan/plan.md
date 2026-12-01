@@ -1,132 +1,135 @@
-# Nota Pro: AI Notes and EMR Auto-Entry for Behavioral Health Workers
+# notaBH: who teaches what, and how a note travels from writing to the EMR
 
-Nota knows each client and writes complete, individualized notes and monthly summaries from very little input. On Pro, a real Chromium cloud browser agent logs into the worker's EMR, enters the note and signs it, the way a person would.
-The goal is less time on paperwork and more time with clients. Workers buy and set it up themselves in minutes. EMR work happens only through the EMR website, never through EMR APIs.
+notaBH writes each worker's notes the way that worker taught it for each agency, and makes sure no note reads like an earlier one.
+Once a note is approved, a submission agent signs in to the agency's EMR with the saved login and enters it using skills that only the administrator builds.
 
 ## Who it's for
-- **Workers**: behavioral health workers such as PRP rehabilitation specialists, case managers, therapists and clinical support staff. They may work for one or several agencies, and each worker buys their own monthly plan.
-- **Nota Administrator** (mgreat@hyerus.com): builds, tests and publishes EMR skills and note/summary formats that every worker using that EMR can reuse. The admin does not manage agencies or workers' clients.
 
-## Plans
-- **Starter, $50.98/month**: clients, client memory, scheduling, AI notes and monthly summaries (up to 500 AI notes/month). No cloud browser or EMR auto-entry.
-- **Pro, $99.88/month**: everything in Starter, plus the cloud browser, EMR auto-entry with automatic signing, skill building for the worker's own EMR, and up to 3 agency workspaces. Up to 500 AI notes/month.
-- **Pro+, $150.88/month**: everything in Pro, plus client lookup in the EMR. It is shown as "Coming soon" and can't be bought in this version.
-- Billing runs through Stripe Checkout and the Stripe customer portal: upgrade, downgrade and cancel. Losing billing never deletes records.
+- **Workers** (PRP specialists, case managers, therapists): teach the note writer, write and approve notes, save their EMR login. They never see or build submission skills.
+- **The administrator**: builds, tests and publishes one submission skill per EMR, used by every worker on that EMR.
 
 ## Core features and experience
-- **Quick setup** (a few minutes, minimal text):
-  1. Sign up.
-  2. Pick a plan.
-  3. Add your agency (name, program type, EMR login address).
-  4. Save your signature once.
-  5. Pro only: log into your EMR once inside Nota.
 
-  Matching published skills for that EMR switch on automatically, with no extra steps.
-- **Sign-in**: email + password, plus a one-time email code on new devices with "Remember this device" so it isn't asked again.
-- **Saved EMR login (Pro)**: the worker's EMR password is saved encrypted so the agent can log in by itself. If the EMR asks for its own code, Nota pauses and asks the worker.
-- **Clients**: client cards with search and filters (agency, adult/minor, note progress, summary status). Adding a client:
-  1. **Basic profile**: name, date of birth, agency, program, default service address.
-  2. **Tell Nota about the client**: upload an assessment, IRP or old notes, *or* simply type or dictate what you know and the client's goals. Documents are optional.
-  3. **Quick review** of what Nota understood. You can edit or remove anything.
-- **Client profile, 7 tabs**: Overview, Memory, Goals, Documents, Schedule, Notes, Summary.
-- **Nota learns the client**: every approved note updates what Nota knows about the client, including progress, patterns and typical interventions and responses. Later notes become more personal over time.
-- **Adult/minor defaults**: adults have 6 note slots plus a monthly summary, and minors have 3 plus a summary. Adult or minor is decided by age on the service date. Extra service days can be added.
-- **Scheduling**: each session has a date, start time and length (default 60 min), and the end time is calculated automatically.
-  - Monthly summary prep is a separate task (default 30 min).
-  - Overlapping sessions for the same worker are blocked across all agencies.
-- **Write Multiple Notes**: pick clients first. Each client opens into its dates and its summary, and every date saves on its own. Work can be resumed anytime.
-- **Note entry**: the screen asks "What did you work on with this client today?"
-  - Tap suggestions from the client's goals, type a few words, or speak. The modes can be mixed.
-  - The address is pre-filled with a Change option.
-  - Autosave, plus next/previous session.
-- **AI note writer (GPT 6 Luna)**: writes a complete, natural note from as little as one word or one tapped activity.
-  - When details are missing, it fills them in with the most reasonable best-case content based on the client's history, goals and earlier notes. It never writes "not stated" or "not provided".
-  - It learns each agency's format for each note type from approved notes and the worker's edits.
-  - The worker can edit the draft, and every version is kept.
-- **Monthly summary**: a separate document built from the month's notes, in the format taught for that agency. Approval works the same way as for notes.
-- **Approve = sign**: approving a note or summary authorizes Nota to sign it in the EMR with the worker's saved signature. Every signing is logged with the note, time and version.
-- **Cloud browser (Pro)**: a real Chromium browser runs in Nota's cloud and streams live into the app. The worker can watch, click, type or take over at any time.
-  - The AI agent works the EMR like a person would: it looks at the screen, clicks, types, scrolls and confirms, guided by the EMR's skill.
-  - The browser only opens the worker's own EMR addresses. Other sites, popups and downloads are blocked.
-  - Desktop shows the browser and agent panel side by side. Mobile switches between Browser, Agent and Queue views.
-- **Smart Queue (Pro)**: approved notes queue up and are entered one agency at a time per worker. This all happens behind the scenes with a simple progress view.
-  - Jobs keep running after the app is closed.
-  - Controls: pause, resume and cancel.
-- **Auto-entry steps**:
-  1. Open the EMR and log in.
-  2. Find the right client, checking more than just the name.
-  3. Open the right note area and service date.
-  4. Check that the note isn't already there.
-  5. Enter the exact approved text and check it.
-  6. Save or submit, then sign with the saved signature.
-  7. Confirm the result in the EMR.
+### Answers to the four points
 
-  Results are shown as Entered, Signed, Verified, Failed or Needs Attention. Nota never retries blindly after an uncertain save.
-- **Skill Studio**:
-  - **Admin** builds a skill for an EMR in 3 steps:
-    1. **Teach**: describe the steps in plain words and/or click through them in the cloud browser.
-    2. **Test**: run it repeatedly against the Demo EMR.
-    3. **Publish**: every worker on that EMR gets it automatically.
+| Point | Today | After this plan |
+|---|---|---|
+| 1. Admin can teach how to write notes per agency | Partly: formats are tied to the EMR, and admin formats apply to everyone | Admin no longer sets note-writing rules for others. Writing is taught by each worker (the admin can teach their own, like any worker). |
+| 2. Worker can teach how to write a note | Partly: tied to the EMR, so two agencies on one EMR share a format | Yes, one writing skill per agency, taught with a normal prompt. |
+| 2b. Clean hand-off; no note looks like a previous one | Hand-off exists. Similarity is only an instruction to the AI; nothing checks it | Hand-off tightened (below). Every note is checked against all of the worker's earlier notes and rewritten automatically if too similar. |
+| 3. Submission agent logs in with saved details and submits | Yes | Unchanged. |
+| 4. Teach the agent to submit; admin teaches a universal skill | Admin and Pro workers can both teach | Admin only. Skills are universal per EMR. Workers cannot teach, view or edit them. |
 
-    Skills can be note-entry skills, note-format skills or monthly-summary skills. Each has version history.
-  - **Workers (Pro)** can teach their own skills, but only on their own EMR. These stay private to them.
-- **Nota Demo EMR**: a fictional EMR used for teaching and testing, with login, client search, PRP notes, service date, note editor, save, submit, signature, and record history.
-- **Admin console**: Skill Studio, Published Skills, Note & Summary Formats, Subscription overview (paying workers, plan mix, revenue), Automation health, Audit log. Metrics are aggregated and show no client content.
-- **Wording**: screens are short and quiet. Example agency names and step-by-step explanations appear only where they are truly needed.
+"Without making mistakes" cannot be promised. No taught skill has yet completed a note on a real EMR. What the plan provides is checks that stop the agent instead of letting it guess (listed under "Submission agent").
+
+### Writing skills (workers)
+
+- Each agency a worker adds has its own writing skill: one prompt for progress notes and one for monthly summaries.
+- Teaching is a plain prompt, written like a prompt to any AI: sections, order, length, tone, required phrases, things to avoid.
+- The worker can edit the prompt at any time; the next note uses the new version.
+- A "Try it" button writes a sample note from the prompt so the worker can see the result before relying on it.
+- Until a worker has taught an agency, notes for it use a standard layout, and the note screen shows a reminder to teach it.
+- The writer continues to learn small style preferences from the worker's own edits, per agency.
+
+### No two notes alike
+
+- After a note is written, it is compared with every earlier note the worker has saved, for any client and any agency.
+- If it is too close in wording or structure, it is rewritten automatically, up to three times, before the worker sees it.
+- Headings and fixed phrases required by the worker's writing skill do not count as similarity.
+- If it is still too close after three rewrites, the closest-to-unique version is shown with a visible warning, so the worker can edit it.
+- The writer will stop being shown another client's note as a layout example, since that pushes notes towards each other.
+- Monthly summaries are checked the same way against earlier summaries.
+
+### Hand-off from writing agent to submission agent
+
+- Approving a note signs and locks it. The submission agent receives exactly that locked text, the client's name, date of birth and EMR ID, the session date and times, and the agency's saved login.
+- The submission agent cannot change note text. After typing, it reads the text back from the EMR and compares it with the approved note.
+- One status is shown on the note at all times: Waiting, Entering, Entered, Signed, Verified, or Needs attention (with the reason).
+- If a worker reopens an approved note before it is entered, the pending submission is cancelled. A note already entered cannot be sent twice; the agent checks the chart for it first.
+- If the desktop app is closed, the note stays in Waiting and the worker is told to open the workspace.
+
+### Submission agent
+
+- Signs in with the login saved for that agency. The password is typed by the app and never shown in chat or stored in a skill.
+- Opens a chart only when name, date of birth and EMR ID all match.
+- Confirms every click (right control, click received, screen reacted) and corrects or stops when a check fails.
+- Stops with "Needs attention" instead of guessing when a screen does not match the skill.
+- Uses only the administrator's published skill for that EMR. If no skill is published for an EMR, notes for it wait with the message "Submission for this EMR is not set up yet", and the administrator is notified.
+
+### Submission skills (administrator only)
+
+- One universal skill per EMR: ICANotes Classic, ICANotes+, CareCloud, Credible BH, InSync, and any other EMR added later.
+- A skill can have a variant per worker role (for example PRP, case management, therapy) where the EMR uses different screens for each. The agent picks the variant matching the agency's role.
+- Taught by Watch me, by plain words, or by saving a successful agent run. Each step records what was clicked, where, and why, with a picture.
+- Before publishing, a skill must complete **3 clean supervised runs on the real EMR**. In a supervised run the agent asks before every Save and Sign. Any failed check resets the count.
+- Once published, the skill runs on workers' approved notes without asking.
+- Every published version is kept, with one-step rollback.
+- The administrator keeps the free-form chat agent and Watch me for exploring an EMR and building skills.
+
+### What workers lose
+
+- The Skills page, Watch me, and "Save as skill" are removed for workers.
+- Existing private submission skills made by workers are retired and no longer used.
+- Workers keep the workspace chat for questions about the page and for "submit my next approved note".
 
 ## User flow
-1. A worker signs up, picks Starter or Pro and pays with the test card.
-2. They add their agency and its EMR address, then draw or upload their signature once.
-3. They add a client using a document *or* just a few typed lines about the client and their goals.
-4. They schedule sessions; end times fill in and conflicts are blocked.
-5. In each session they tap or type a few words, Nota writes the complete note, and they approve it.
-6. Starter: the note is ready to copy or download.
-7. Pro: the note is entered and signed in the EMR in the background and later shows as Verified.
-8. At month end, Nota drafts the monthly summary in the agency's format. The worker approves it, and on Pro it is entered and signed automatically.
-9. The admin keeps teaching and publishing skills, and workers on that EMR receive them automatically.
+
+**Worker, first time**
+1. Add an agency: name, role, EMR, EMR login.
+2. Write the writing prompt for that agency and try it on a sample.
+3. Add clients with name, date of birth and EMR ID.
+
+**Worker, each note**
+1. Open the session, tap or type a few words, and let the note be written.
+2. The note is checked against earlier notes and rewritten if needed.
+3. Read, edit if wanted, approve.
+4. The workspace opens, the submission agent signs in, enters and signs the note, and the status moves to Verified.
+5. If anything fails a check, the note shows Needs attention with the reason.
+
+**Administrator, each EMR**
+1. Open the EMR in the workspace and teach the skill.
+2. Run it supervised on real notes until 3 clean runs are recorded.
+3. Publish. Every worker on that EMR now uses it.
+4. If workers' notes start failing, roll back or re-teach.
 
 ## UI/UX feel
-- Calm, premium and mobile-first. The look uses off-white and white surfaces, charcoal text, one indigo accent (#5758E8), rounded components, soft borders and generous whitespace. The font is Inter or a close match.
-- Light and dark modes.
-- Mobile has bottom navigation (Home, Clients, Schedule, Notes, Workspace) with a main "Write a note" button. Desktop has a collapsible sidebar.
-- The Home screen has two large actions, "Write a Note" and "Write Multiple Notes", with honest counts (drafts, approved, entered, needs attention). It has no fake success badges.
-- Very little explanatory text. Automation details stay hidden unless something needs the worker.
+
+- Same look as the current app; no new visual style.
+- Agency settings gain a "How to write notes" box (two prompts and a Try it button).
+- The note screen shows a short line when a note was rewritten for similarity, and a warning only when it could not be made unique.
+- The Notes list shows the single hand-off status per note.
+- Workers see no skill-related screens. The administrator's Skills page shows, per EMR: draft, supervised runs completed (0 to 3), published version, and recent failures.
 
 ## Implementation phases
-**Phase 1 — MVP, the real end-to-end slice with fictional data (built now)**
-- **Accounts and setup**: sign-in with remember-device, Starter/Pro Stripe plans (Pro+ shown as coming soon), and the quick setup (agency, EMR address, saved signature, encrypted EMR login).
-- **Client and note workflow**: clients with optional documents, client memory and learning from approved notes, scheduling with calculated end times and conflict blocking, batch mode, and tap/type/voice entry.
-- **AI writing**: best-case AI notes, monthly summaries, and approve-and-sign.
-- **Browser and automation**: the Demo EMR, the streamed Chromium cloud browser with the AI agent, the one-at-a-time background queue, and verified entry and signing.
-- **Skills and admin**: Skill Studio teach/test/publish for an entry skill, a note-format skill and a monthly-summary skill, private worker skills, and the core admin console.
 
-**Phase 2 — Depth**
-- Skill rollback and regression tests.
-- Skill stress tests: wrong client, expired login, unexpected popup, changed button.
-- Sharing private worker skills after admin review.
-- Usage meters (notes used, browser time).
-- Notifications without client details.
-- Invoice history.
-- Copy/export options for Starter notes.
+**Phase 1 (built now)**
+- Per-agency writing skills taught by prompt, with Try it.
+- Similarity check against all of the worker's notes, with automatic rewrite.
+- Hand-off statuses, cancel on reopen, wait-when-no-skill message.
+- Submission skills restricted to the administrator; worker skill screens removed; role variants.
+- 3 clean supervised runs required before publishing.
 
-**Phase 3 — Ready for real clients**
-- Pro+ client lookup.
-- Security testing of the cloud browser.
-- Data retention and deletion controls.
-- HIPAA safeguards and SOC 2 control evidence (no certification claims).
-- Onboarding real EMRs as they are verified.
-- Taking Stripe live.
+**Phase 2**
+- Skill health per EMR: success rate, common failure step, automatic pause of a skill that starts failing.
+- Worker notification when a waiting EMR gets its skill.
+- Teaching the writer from pasted example notes, in addition to the prompt.
+
+**Phase 3**
+- Signed Windows installer and self-updating desktop app.
+- Cloud-run option with nothing to download.
+- Live billing.
 
 ## Assumptions
-- Phone text codes were dropped in favor of email codes with "Remember this device", which Emergent manages. The worker's Nota password is stored securely by the sign-in service. The *EMR* password is stored encrypted by Nota.
-- Both Starter and Pro allow 500 AI notes per month. Agency workspaces are capped at 3 on Pro. Starter can still keep clients under several agencies for organizing.
-- Workers add their own agency and EMR login address. The cloud browser is locked to that EMR's addresses. A published skill applies to every worker whose agency uses the same EMR.
-- Best-case filling is shown as a normal, complete note with no markers. The worker's approval is their confirmation that the note is accurate.
-- The worker's approval is the signing authorization, and each signing is logged. This replaces the original spec's rule that Nota never signs for the worker.
-- The spec's suggested technology (TypeScript, PostgreSQL, separate browser containers) is replaced by this platform's built-in equivalents. The cloud browser runs inside Nota's own server, so only a few browsers run at once in Phase 1.
-- Phase 1 uses only the fictional Demo EMR. Any real EMR shows as "Not verified" until a skill is taught and tested on it.
-- Stripe runs in test mode in a claimable sandbox, so no keys are needed now.
-- AI writing (GPT 6 Luna) and voice (Whisper) run on the Emergent Universal Key, which is fine for fictional data. Real client data needs providers covered by a BAA (Business Associate Agreement).
-- Uploaded documents are kept in encrypted cloud storage.
-- Times show as 12-hour AM/PM and default to the worker's device time zone.
-- Phase 1 data is fictional only. The app makes no HIPAA or SOC 2 claims.
+
+- "Role" means the worker's role at the agency (PRP, case management, therapy), and it selects the skill variant.
+- Writing skills cover both progress notes and monthly summaries.
+- A worker who has not taught an agency still gets notes, in a standard layout, with a reminder. Writing is not blocked.
+- Existing administrator-published note formats stop applying to workers.
+- The similarity check runs up to three rewrites, then shows a warning; it does not block approval.
+- Each automatic rewrite counts as part of the same note, not as an extra note against the monthly limit.
+- With no published skill for an EMR, workers' notes wait; the free-form agent no longer attempts them. Only the administrator can run it.
+- The 3 supervised runs are done by the administrator on the real EMR, once per skill version, and not repeated per worker.
+- A published skill runs without asking before Save and Sign. Commands typed into the chat still ask first.
+- On ICANotes Classic, a skill is a step-by-step guide the agent follows by sight, not fixed click positions.
+- The Demo EMR stays available to the administrator only, for trying a skill before real runs. It does not count towards the 3 supervised runs.
+- The desktop app, its installer, Stripe test mode and vendor agreements are unchanged by this plan.

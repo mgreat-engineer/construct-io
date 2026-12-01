@@ -86,6 +86,8 @@ export function useDesktopAgent() {
         push("step", data.say);
         if (jb) report(jb.id, { level: "step", msg: data.say, step: turn });
         let res = await bridge().act(a);
+        // A published skill runs without asking; supervised runs, improvised runs and typed commands ask before Save and Sign.
+        if (res.confirm && !res.ask && jb && jb.guided && !jb.supervised) res = await bridge().act({ ...a, confirmed: true });
         if (res.confirm) {
           if (!(await confirm(res.ask || `Press “${res.confirm}” in your EMR?`))) { if (!stopped.current) { error = res.ask ? "Stopped. Nothing more was done." : `Stopped before pressing “${res.confirm}”. Nothing was pressed.`; result = "cancelled"; } break; }
           res = await bridge().act({ ...a, confirmed: true });
@@ -135,7 +137,7 @@ export function useDesktopAgent() {
     bridge().workspace(true);
     setJob(jb); setBusy(true);
     const who = `${jb.client.first_name} ${jb.client.last_name}`;
-    push("info", `Entering the note for ${who}`);
+    push("info", jb.supervised ? `Supervised run for ${who}: I'll ask before every Save and Sign` : `Entering the note for ${who}`);
     if (jb.mode === "agent") { await loop("", jb); return true; }
     const res = await bridge().run(jb);
     await sending.current;

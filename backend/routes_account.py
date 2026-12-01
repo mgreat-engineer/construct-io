@@ -35,6 +35,8 @@ class PrefsIn(BaseModel):
 
 
 def emr_key_of(a: dict) -> str:
+    if a.get("emr_system") == "insync":
+        return "insynchcs.com"  # every practice has its own address; one skill serves them all
     return DEMO_EMR_KEY if a.get("emr_system") == "nota_demo" else (urlparse(a.get("emr_url") or "").netloc or "unknown")
 
 
@@ -111,7 +113,7 @@ async def idle_signout(m: dict = Depends(current_member)):
 
 @router.get("/emrs")
 async def list_emrs():
-    return [{"key": k, "name": n, "url": u} for k, (n, u) in EMRS.items()]
+    return [{"key": k, "name": n, "url": u, "emr_key": "insynchcs.com" if k == "insync" else urlparse(u or "").netloc} for k, (n, u) in EMRS.items()]
 
 
 @router.get("/agencies")
@@ -144,6 +146,48 @@ async def update_agency(aid: str, body: AgencyIn, m: dict = Depends(worker)):
     if not r.matched_count:
         raise HTTPException(404, "Not found")
     return public_agency(await db.agencies.find_one({"id": aid}))
+
+
+class WritingIn(BaseModel):
+    note: str = ""
+    summary: str = ""
+
+
+@router.put("/agencies/{aid}/writing")
+async def teach_writing(aid: str, body: WritingIn, m: dict = Depends(worker)):
+    """The worker teaches, in plain words, how notes for this agency are written."""
+    r = await db.agencies.update_one({"id": aid, "user_id": m["user_id"]},
+                                     {"$set": {"writing": {"note": body.note.strip()[:6000], "summary": body.summary.strip()[:6000], "updated_at": now()}}})
+    if not r.matched_count:
+        raise HTTPException(404, "Not found")
+    await audit(m["user_id"], "agency.writing", aid)
+    return public_agency(await db.agencies.find_one({"id": aid}))
+
+
+class TryIn(BaseModel):
+    kind: str = "note"
+    prompt: str = ""
+
+
+@router.post("/agencies/{aid}/writing/try")
+async def try_writing(aid: str, body: TryIn, m: dict = Depends(worker)):
+    """Writes a sample from the prompt, about a made-up client, so the worker can see the result before relying on it."""
+    from routes_notes import NOTE_SYS, DEFAULT_NOTE_FMT, DEFAULT_SUMMARY_FMT
+    from core import llm_text
+    a = await db.agencies.find_one({"id": aid, "user_id": m["user_id"]})
+    if not a:
+        raise HTTPException(404, "Not found")
+    summary = body.kind == "summary"
+    fmt = body.prompt.strip()[:6000] or (DEFAULT_SUMMARY_FMT if summary else DEFAULT_NOTE_FMT)
+    system = NOTE_SYS.format(program=a.get("program_type") or "PRP", agency=a["name"], doc="monthly summary" if summary else "progress note", fmt=fmt, style="")
+    sample = ("CLIENT: Sample Client (adult), made up for this preview.\nGOALS:\n- Manage anxiety with coping skills | objectives: use two grounding techniques weekly\n"
+              "- Keep a daily routine | objectives: attend appointments on time\n" +
+              ("MONTH: this month. Four sessions were held on coping skills, routines and community outings."
+               if summary else "THIS SESSION: today, 10:00–11:00 (60 min), location home.\nWORKER INPUT: activities tapped: coping skills, budgeting; words: went well"))
+    try:
+        return {"text": await llm_text(system, sample)}
+    except Exception:
+        raise HTTPException(502, "Couldn't write a sample just now. Try again.")
 
 
 @router.delete("/agencies/{aid}")

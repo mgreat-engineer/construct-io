@@ -400,10 +400,17 @@ async def finish_job(job, final):
     manager.notify(job["user_id"], {"t": "jobs"})
     if job.get("note_id"):
         n = await db.notes.find_one({"id": job["note_id"]}, {"entry_status": 1})
-        await set_note_entry(job["note_id"], final if final != "cancelled" else "ready", None)
+        why = None
+        if final in ("needs_attention", "failed"):
+            why = ((await db.jobs.find_one({"id": job_id}, {"error": 1})) or {}).get("error") or "The EMR screen did not match what was expected. Nothing more was done."
+        await set_note_entry(job["note_id"], final if final != "cancelled" else "ready", why)
         if final == "verified":
             await db.signing_log.insert_one({"id": new_id(), "user_id": job["user_id"], "note_id": job["note_id"], "version": job.get("note_version"),
                                              "event": "verified", "job_id": job_id, "detail": "Confirmed in EMR", "at": now()})
+    if job.get("supervised") and job.get("skill_id") and final != "cancelled":
+        # A clean supervised run on the real EMR counts towards publishing; any failed check starts the count again.
+        await db.skills.update_one({"id": job["skill_id"], "version": job.get("skill_version")},
+                                   {"$inc": {"supervised_ok": 1}} if final == "verified" else {"$set": {"supervised_ok": 0}})
     if job.get("scenario"):
         passed = final == "verified"
         if job["scenario"] == "wrong_client":
@@ -568,28 +575,45 @@ async def queue_loop():
         await asyncio.sleep(2)
 
 
-async def resolve_skill(user_id, emr_key):
-    sk = await db.skills.find_one({"owner": user_id, "emr_key": emr_key, "kind": "entry", "status": {"$in": ["tested", "active"]}})
+ADMIN = require_role("admin")
+SUPERVISED_RUNS = 3
+
+
+async def resolve_skill(m, emr_key, program=None):
+    """Submission skills are built only by the administrator: one per EMR, with an optional variant per worker role.
+    Returns (skill, steps, version, supervised). The administrator's own notes run an unpublished version supervised."""
+    async def pick(q):
+        return await db.skills.find_one({**q, "program": program}, sort=[("created_at", -1)]) or await db.skills.find_one({**q, "program": None}, sort=[("created_at", -1)])
+    base = {"owner": "admin", "emr_key": emr_key, "kind": "entry"}
+    if m["role"] == "admin" and emr_key != DEMO_EMR_KEY:
+        sk = await pick({**base, "status": {"$ne": "published"}, "steps.0": {"$exists": True}})
+        if sk:
+            return sk, sk["steps"], sk["version"], True
+    sk = await pick({**base, "published_snapshot": {"$ne": None}})
     if sk:
-        return sk, sk["steps"], sk["version"]
-    sk = await db.skills.find_one({"owner": "admin", "emr_key": emr_key, "kind": "entry", "published_snapshot": {"$ne": None}}, sort=[("published_at", -1)])
-    if sk:
-        return sk, sk["published_snapshot"]["steps"], sk["published_snapshot"]["version"]
-    return None, None, None
+        return sk, sk["published_snapshot"]["steps"], sk["published_snapshot"]["version"], False
+    return None, None, None, False
 
 
 async def enqueue_note(n, a, m):
     from routes_account import emr_key_of
     if not a.get("emr_connected"):
         return "not_connected"
-    sk, steps, ver = await resolve_skill(m["user_id"], emr_key_of(a))
+    key = emr_key_of(a)
+    sk, steps, ver, supervised = await resolve_skill(m, key, a.get("program_type"))
+    if not sk and m["role"] != "admin":
+        # No published skill for this EMR: the note waits and the administrator is told. Workers' notes are never improvised.
+        await db.admin_notices.update_one({"kind": "no_skill", "emr_key": key, "program": a.get("program_type")},
+                                          {"$set": {"emr_name": a.get("emr_name") or key, "last_at": now()}, "$inc": {"count": 1}}, upsert=True)
+        return "no_skill"
     # Skills taught on picture screens (ICANotes Classic) are a guide the desktop agent follows by sight.
     guide = steps if any(str(s.get("action", "")).startswith("see_") for s in steps or []) else None
     if guide:
         steps = []
-    await db.jobs.insert_one({"guide": guide,"id": new_id(), "user_id": m["user_id"], "agency_id": a["id"], "note_id": n["id"], "note_version": n.get("approved_version"),
-                              "client_id": n["client_id"], "kind": n["kind"], "skill_id": sk and sk["id"], "skill_version": ver, "steps": steps or [],
-                              "mode": "skill" if sk and not guide else "agent", "status": "queued", "steps_log": [], "created_at": now()})
+    await db.jobs.insert_one({"guide": guide, "supervised": supervised, "id": new_id(), "user_id": m["user_id"], "agency_id": a["id"], "note_id": n["id"],
+                              "note_version": n.get("approved_version"), "client_id": n["client_id"], "kind": n["kind"], "skill_id": sk and sk["id"],
+                              "skill_version": ver, "steps": steps or [], "mode": "skill" if sk and not guide else "agent", "status": "queued",
+                              "steps_log": [], "created_at": now()})
     return "queued"
 
 
@@ -743,7 +767,7 @@ async def own_skill(sid, m):
 
 
 @router.get("/skills")
-async def list_skills(m: dict = Depends(pro)):
+async def list_skills(m: dict = Depends(ADMIN)):
     from routes_account import emr_key_of
     if m["role"] == "admin":
         q = {"owner": "admin"}
@@ -760,13 +784,18 @@ async def list_skills(m: dict = Depends(pro)):
     return out
 
 
+@router.get("/skills/waiting")
+async def skills_waiting(m: dict = Depends(ADMIN)):
+    return await db.admin_notices.find({"kind": "no_skill"}, {"_id": 0}).sort("last_at", -1).to_list(50)
+
+
 @router.get("/skills/{sid}")
-async def get_skill(sid: str, m: dict = Depends(pro)):
+async def get_skill(sid: str, m: dict = Depends(ADMIN)):
     return skill_public(await own_skill(sid, m))
 
 
 @router.post("/skills")
-async def create_skill(body: SkillIn, m: dict = Depends(pro)):
+async def create_skill(body: SkillIn, m: dict = Depends(ADMIN)):
     from routes_account import emr_key_of
     if body.kind not in ("entry", "format", "summary"):
         raise HTTPException(422, "Unknown skill type")
@@ -786,17 +815,17 @@ async def create_skill(body: SkillIn, m: dict = Depends(pro)):
 
 
 @router.put("/skills/{sid}")
-async def update_skill(sid: str, body: SkillIn, m: dict = Depends(pro)):
+async def update_skill(sid: str, body: SkillIn, m: dict = Depends(ADMIN)):
     sk = await own_skill(sid, m)
     snap = {"version": sk["version"], "steps": sk["steps"], "instructions": sk["instructions"], "description": sk["description"], "at": now()}
     await db.skills.update_one({"id": sid}, {"$set": {"name": body.name, "description": body.description, "steps": body.steps,
                                                       "instructions": body.instructions, "program": body.program, "version": sk["version"] + 1,
-                                                      "status": "draft", "last_test_passed": False}, "$push": {"versions": snap}})
+                                                      "status": "draft", "last_test_passed": False, "supervised_ok": 0}, "$push": {"versions": snap}})
     return skill_public(await db.skills.find_one({"id": sid}))
 
 
 @router.post("/skills/{sid}/teach")
-async def teach(sid: str, body: TeachIn, m: dict = Depends(pro)):
+async def teach(sid: str, body: TeachIn, m: dict = Depends(ADMIN)):
     sk = await own_skill(sid, m)
     screen = ""
     live = await manager.peek(m) if body.use_screen else None
@@ -845,7 +874,7 @@ async def teach(sid: str, body: TeachIn, m: dict = Depends(pro)):
 
 
 @router.post("/skills/{sid}/test")
-async def test_skill(sid: str, body: TestIn, m: dict = Depends(pro)):
+async def test_skill(sid: str, body: TestIn, m: dict = Depends(ADMIN)):
     sk = await own_skill(sid, m)
     if sk["kind"] != "entry":
         kind = "monthly summary" if sk["kind"] == "summary" else "progress note"
@@ -871,12 +900,12 @@ async def test_skill(sid: str, body: TestIn, m: dict = Depends(pro)):
 
 
 @router.get("/skills/{sid}/stress")
-async def get_stress(sid: str, m: dict = Depends(pro)):
+async def get_stress(sid: str, m: dict = Depends(ADMIN)):
     return await stress_state(await own_skill(sid, m))
 
 
 @router.post("/skills/{sid}/stress")
-async def run_stress(sid: str, m: dict = Depends(pro)):
+async def run_stress(sid: str, m: dict = Depends(ADMIN)):
     sk = await own_skill(sid, m)
     if sk["kind"] != "entry" or sk["emr_key"] != DEMO_EMR_KEY:
         raise HTTPException(422, "Stress tests run against the notaBH Demo EMR for note entry skills")
@@ -921,7 +950,7 @@ async def rollback_skill(sid: str, body: RollbackIn, m: dict = Depends(require_r
 
 
 @router.post("/skills/{sid}/activate")
-async def activate_skill(sid: str, m: dict = Depends(pro)):
+async def activate_skill(sid: str, m: dict = Depends(ADMIN)):
     sk = await own_skill(sid, m)
     if sk["owner"] == "admin":
         raise HTTPException(409, "Admin skills are published, not activated")
@@ -932,7 +961,7 @@ async def activate_skill(sid: str, m: dict = Depends(pro)):
 
 
 @router.delete("/skills/{sid}")
-async def delete_skill(sid: str, m: dict = Depends(pro)):
+async def delete_skill(sid: str, m: dict = Depends(ADMIN)):
     sk = await own_skill(sid, m)
     if sk.get("published_snapshot") or sk.get("seed"):
         raise HTTPException(409, "Published skills can't be deleted")
@@ -947,9 +976,13 @@ async def delete_skill(sid: str, m: dict = Depends(pro)):
 async def publish_skill(sid: str, m: dict = Depends(require_role("admin"))):
     sk = await own_skill(sid, m)
     runs = sk.get("test_runs") or []
-    if not sk.get("last_test_passed") or not runs or not runs[-1].get("passed") or runs[-1].get("version") != sk["version"]:
+    real = sk["kind"] == "entry" and sk.get("emr_key") != DEMO_EMR_KEY
+    if real and (sk.get("supervised_ok") or 0) < SUPERVISED_RUNS:
+        raise HTTPException(409, f"This version needs {SUPERVISED_RUNS} clean supervised runs on the real EMR before publishing "
+                                 f"({sk.get('supervised_ok') or 0} of {SUPERVISED_RUNS} done). Approve one of your own notes for this EMR to run it.")
+    if not real and (not sk.get("last_test_passed") or not runs or not runs[-1].get("passed") or runs[-1].get("version") != sk["version"]):
         raise HTTPException(409, "Pass a test of this version before publishing")
-    if sk["kind"] == "entry" and any(x["status"] != "passed" for x in await stress_state(sk)):
+    if sk["kind"] == "entry" and not real and any(x["status"] != "passed" for x in await stress_state(sk)):
         raise HTTPException(409, "Pass all four stress tests on this version before publishing")
     snap = {"version": sk["version"], "steps": sk["steps"], "instructions": sk["instructions"], "at": now()}
     hist = [h for h in pub_history(sk) if h["version"] != snap["version"]] + [snap]

@@ -1,3 +1,4 @@
+import re
 import os
 import json
 import asyncio
@@ -6,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from core import (db, now, new_id, clean, worker, is_pro, llm_stream, llm_json, age_group, audit, logger, LLM_KEY,
+from starlette.concurrency import run_in_threadpool
+from core import (db, now, new_id, clean, worker, is_pro, llm_stream, llm_json, llm_text, age_group, audit, logger, LLM_KEY,
                   NOTE_LIMIT)
 
 router = APIRouter(prefix="/api")
@@ -44,17 +46,85 @@ DEFAULT_SUMMARY_FMT = ("Monthly summary sections: Overview of services this mont
 
 
 async def format_for(agency: dict, kind: str, user_id: str) -> str:
-    from routes_account import emr_key_of
-    key = emr_key_of(agency)
-    fkind = "summary" if kind == "summary" else "format"
-    q = {"kind": fkind, "emr_key": {"$in": [key, "*"]}}
-    sk = await db.skills.find_one({**q, "owner": user_id, "status": {"$in": ["tested", "active"]}})
-    if sk:
-        return sk["instructions"]
-    pub = {**q, "owner": "admin", "published_snapshot": {"$ne": None}}
-    sk = await db.skills.find_one({**pub, "program": agency.get("program_type")}, sort=[("published_at", -1)]) or \
-        await db.skills.find_one(pub, sort=[("published_at", -1)])
-    return ((sk or {}).get("published_snapshot") or {}).get("instructions") or (DEFAULT_SUMMARY_FMT if kind == "summary" else DEFAULT_NOTE_FMT)
+    """How this worker taught notaBH to write for this agency; a standard layout until they have."""
+    w = agency.get("writing") or {}
+    return (w.get("summary" if kind == "summary" else "note") or "").strip() or (DEFAULT_SUMMARY_FMT if kind == "summary" else DEFAULT_NOTE_FMT)
+
+
+# ---------------- no two notes alike ----------------
+SIM_WORDS, SIM_OPENINGS, MAX_REWRITES = 0.22, 0.5, 3
+
+
+def _words(t: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", t.lower())
+
+
+def _body(text: str, taught: str) -> list[str]:
+    """Sentences of a note without headings or phrases the worker's writing skill requires."""
+    fixed = " ".join(_words(taught))
+    out = []
+    for line in re.split(r"[\n\r]+", text):
+        line = line.strip()
+        if not line or (len(line.split()) <= 6 and (line.endswith(":") or line.isupper() or not line.endswith("."))):
+            continue
+        line = re.sub(r"^[A-Za-z /&-]{2,40}:\s*", "", line)
+        for sent in re.split(r"(?<=[.!?])\s+", line):
+            w = " ".join(_words(sent))
+            if len(w.split()) >= 4 and w not in fixed:
+                out.append(w)
+    return out
+
+
+def _grams(sents: list[str], fixed: set) -> set:
+    g = set()
+    for s in sents:
+        w = s.split()
+        g.update(x for x in (" ".join(w[i:i + 4]) for i in range(len(w) - 3)) if x not in fixed)
+    return g
+
+
+def similarity(text: str, earlier: list[str], taught: str) -> dict:
+    """How close a note is to the closest earlier note: shared wording (4-word runs) and shared sentence openings."""
+    tw = _words(taught)
+    fixed = {" ".join(tw[i:i + 4]) for i in range(len(tw) - 3)}
+    mine = _body(text, taught)
+    g = _grams(mine, fixed)
+    opens = [" ".join(s.split()[:4]) for s in mine]
+    best = {"words": 0.0, "openings": 0.0, "phrases": []}
+    if not g or not opens:
+        return {**best, "close": False}
+    for old in earlier:
+        theirs = _body(old, taught)
+        og = _grams(theirs, fixed)
+        oo = {" ".join(s.split()[:4]) for s in theirs}
+        shared = g & og
+        w, o = len(shared) / len(g), sum(1 for x in opens if x in oo) / len(opens)
+        if max(w / SIM_WORDS, o / SIM_OPENINGS) > max(best["words"] / SIM_WORDS, best["openings"] / SIM_OPENINGS):
+            best = {"words": round(w, 3), "openings": round(o, 3), "phrases": sorted(shared)[:25] + [x for x in opens if x in oo][:10]}
+    return {**best, "close": best["words"] >= SIM_WORDS or best["openings"] >= SIM_OPENINGS}
+
+
+async def earlier_texts(n: dict) -> list[str]:
+    kinds = "summary" if n["kind"] == "summary" else "note"
+    docs = await db.notes.find({"user_id": n["user_id"], "kind": kinds, "id": {"$ne": n["id"]}, "text": {"$ne": ""}}, {"text": 1}).sort("updated_at", -1).to_list(3000)
+    return [d["text"] for d in docs if d.get("text")]
+
+
+async def make_unique(text: str, n: dict, taught: str, system: str, prompt: str):
+    """Rewrites a note that is too close to an earlier one, up to three times. Returns (text, rewrites, still_close)."""
+    earlier = await earlier_texts(n)
+    sim = await run_in_threadpool(similarity, text, earlier, taught)
+    best, rewrites = (text, sim), 0
+    while sim["close"] and rewrites < MAX_REWRITES:
+        rewrites += 1
+        text = (await llm_text(system, prompt + "\n\nYOUR DRAFT:\n" + text + "\n\nThis draft reads too much like one of the worker's earlier notes. "
+                               "Rewrite it completely: same facts, same required sections and format, but different sentence structure, different sentence openings "
+                               "and different wording throughout. Do not reuse these phrases or openings: " + "; ".join(sim["phrases"][:30]) +
+                               ". Output only the final document text.")).strip()
+        sim = await run_in_threadpool(similarity, text, earlier, taught)
+        if max(sim["words"] / SIM_WORDS, sim["openings"] / SIM_OPENINGS) < max(best[1]["words"] / SIM_WORDS, best[1]["openings"] / SIM_OPENINGS):
+            best = (text, sim)
+    return best[0], rewrites, best[1]["close"]
 
 
 def note_public(n: dict) -> dict:
@@ -154,7 +224,10 @@ async def get_note(nid: str, m: dict = Depends(worker)):
     sib = await db.sessions.find({"user_id": m["user_id"], "client_id": n["client_id"], "month": n["month"], "kind": "session"},
                                  {"_id": 0, "id": 1, "date": 1, "start": 1}).sort([("date", 1), ("start", 1)]).to_list(100)
     n["siblings"] = sib
-    n["job"] = clean(await db.jobs.find_one({"note_id": nid}, {"steps_log": 0}, sort=[("created_at", -1)]))
+    n["job"] = clean(await db.jobs.find_one({"note_id": nid}, {"steps_log": 0, "steps": 0, "guide": 0}, sort=[("created_at", -1)]))
+    a = await db.agencies.find_one({"id": n["agency_id"]}) or {}
+    n["agency_name"] = a.get("name")
+    n["writing_taught"] = bool((a.get("writing") or {}).get("summary" if n["kind"] == "summary" else "note"))
     return n
 
 
@@ -185,8 +258,6 @@ async def build_prompt(n: dict, m: dict):
     style = f"Worker/agency preferences learned from past edits:\n{style}" if style else ""
     prev = await db.notes.find({"client_id": c["id"], "status": "approved", "kind": "note", "id": {"$ne": n["id"]}},
                                {"text": 1, "service_date": 1}).sort("service_date", -1).to_list(3)
-    fmt_ex = await db.notes.find({"agency_id": a["id"], "status": "approved", "kind": n["kind"], "client_id": {"$ne": c["id"]}},
-                                 {"text": 1}).sort("approved_at", -1).to_list(1)
     mem = c.get("memory") or {}
     goals = "\n".join(f"- {g['text']} | objectives: {'; '.join(g.get('objectives', []))} | interventions: {', '.join(g.get('interventions', []))}"
                       for g in c.get("goals", []))
@@ -195,8 +266,6 @@ async def build_prompt(n: dict, m: dict):
            f"\nGOALS:\n{goals}\n")
     if n["kind"] == "note":
         ctx += "\nEARLIER APPROVED NOTES (most recent first):\n" + "\n---\n".join(f"{p['service_date']}: {p['text'][:1200]}" for p in prev)
-        if fmt_ex:
-            ctx += f"\n\nAGENCY FORMAT EXAMPLE (other client, structure only):\n{fmt_ex[0]['text'][:1000]}"
         ctx += (f"\n\nTHIS SESSION: date {n['service_date']}, {n['start']}–{n['end']} ({n['duration']} min), location {n.get('address') or 'community'}.\n"
                 f"WORKER INPUT (may be very short): activities tapped: {', '.join(n.get('chips', [])) or 'none'}; words: {n.get('input_text') or 'none'}")
         doc = "progress note"
@@ -205,11 +274,9 @@ async def build_prompt(n: dict, m: dict):
                                           {"text": 1, "service_date": 1, "status": 1}).sort("service_date", 1).to_list(40)
         ctx += f"\nMONTH: {n['month']}. SESSION NOTES THIS MONTH:\n" + "\n---\n".join(f"{x['service_date']}: {x['text'][:1500]}" for x in month_notes)
         ctx += f"\nWORKER INPUT: {', '.join(n.get('chips', []))} {n.get('input_text') or ''}"
-        if fmt_ex:
-            ctx += f"\n\nAGENCY SUMMARY FORMAT EXAMPLE (structure only):\n{fmt_ex[0]['text'][:1200]}"
         doc = "monthly summary"
     system = NOTE_SYS.format(program=c["program"], agency=a["name"], doc=doc, fmt=fmt, style=style)
-    return system, ctx
+    return system, ctx, fmt, bool((a.get("writing") or {}).get("summary" if n["kind"] == "summary" else "note"))
 
 
 @router.post("/notes/{nid}/generate")
@@ -220,7 +287,7 @@ async def generate(nid: str, m: dict = Depends(worker)):
     month = now()[:7]
     if await db.ai_usage.count_documents({"user_id": m["user_id"], "month": month}) >= NOTE_LIMIT:
         raise HTTPException(429, f"Monthly limit of {NOTE_LIMIT} AI notes reached")
-    system, prompt = await build_prompt(n, m)
+    system, prompt, taught, _ = await build_prompt(n, m)
     await db.ai_usage.insert_one({"user_id": m["user_id"], "month": month, "note_id": nid, "at": now()})
 
     async def gen():
@@ -234,7 +301,15 @@ async def generate(nid: str, m: dict = Depends(worker)):
             yield f"data: {json.dumps({'error': 'Writing failed. Try again.'})}\n\n"
             return
         full = full.strip()
-        await db.notes.update_one({"id": nid}, {"$set": {"text": full, "updated_at": now()},
+        rewrites, close = 0, False
+        try:
+            yield f"data: {json.dumps({'checking': True})}\n\n"
+            full, rewrites, close = await make_unique(full, n, taught, system, prompt)
+        except Exception:
+            logger.exception("similarity check failed")
+        if rewrites:
+            yield f"data: {json.dumps({'replace': full})}\n\n"
+        await db.notes.update_one({"id": nid}, {"$set": {"text": full, "updated_at": now(), "unique": {"rewrites": rewrites, "close": close}},
                                                 "$push": {"versions": {"v": len(n["versions"]) + 1, "text": full, "source": "ai", "at": now()}}})
         yield f"data: {json.dumps({'done': True})}\n\n"
 
@@ -290,8 +365,11 @@ async def approve(nid: str, m: dict = Depends(worker)):
 @router.post("/notes/{nid}/reopen")
 async def reopen(nid: str, m: dict = Depends(worker)):
     n = await own_note(nid, m)
-    if n.get("entry_status") in ("queued", "running", "entered", "signed", "verified"):
-        raise HTTPException(409, "This note is already in the EMR queue or entered")
+    if n.get("entry_status") in ("running", "entered", "signed", "verified"):
+        raise HTTPException(409, "This note is being entered or is already in the EMR")
+    await db.jobs.update_many({"note_id": nid, "status": "queued"}, {"$set": {"status": "cancelled", "finished_at": now(), "error": "Note reopened by the worker"}})
+    if await db.jobs.find_one({"note_id": nid, "status": {"$in": ["running", "needs_input", "paused"]}}):
+        raise HTTPException(409, "This note is being entered right now")
     await db.notes.update_one({"id": nid}, {"$set": {"status": "draft", "entry_status": None}})
     await audit(m["user_id"], "note.reopen", nid)
     return {"ok": True}

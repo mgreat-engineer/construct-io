@@ -118,7 +118,7 @@ class TestSkillsBuildBg:
 
     @classmethod
     def teardown_class(cls):
-        pro = client_for("pro")
+        pro = client_for("admin")
         for sid in cls.created_skill_ids:
             try:
                 pro.delete(f"{API}/skills/{sid}")
@@ -126,7 +126,7 @@ class TestSkillsBuildBg:
                 pass
 
     def test_bg_build_and_poll(self):
-        pro = client_for("pro")
+        pro = client_for("admin")
         r = pro.post(f"{API}/desktop/skills/build?bg=true", json=_valid_chat_build_body())
         assert r.status_code == 200, r.text
         j = r.json()
@@ -149,13 +149,12 @@ class TestSkillsBuildBg:
         assert result.get("id") and result.get("name") and isinstance(result.get("steps"), list), result
         self.__class__.created_skill_ids.append(result["id"])
 
-        # Another user (admin — also passes `pro` gate) can't see this build
-        admin = client_for("admin")
-        s2 = admin.get(f"{API}/desktop/skills/build/{bid}")
-        assert s2.status_code == 404, s2.text
+        # Workers can't see skill builds at all (skills are administrator-only)
+        s2 = client_for("pro").get(f"{API}/desktop/skills/build/{bid}")
+        assert s2.status_code == 403, s2.text
 
     def test_non_bg_returns_skill_directly(self):
-        pro = client_for("pro")
+        pro = client_for("admin")
         r = pro.post(f"{API}/desktop/skills/build", json=_valid_chat_build_body())
         assert r.status_code == 200, r.text
         j = r.json()

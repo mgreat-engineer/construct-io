@@ -75,6 +75,7 @@ const SkillEditor = ({ skill, reload }) => {
   const canStress = skill.kind === "entry" && skill.emr_key === "nota-demo";
   const ro = !!skill.readonly;
   const isEntry = s.kind === "entry";
+  const real = isEntry && skill.emr_key !== "nota-demo";
   const wrap = (k, fn) => async () => { setBusy(k); try { await fn(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(""); } };
   const save = wrap("save", async () => { await api.put(`/skills/${s.id}`, { name: s.name, kind: s.kind, description: s.description, steps: s.steps, instructions: s.instructions, program: s.program }); toast.success("Saved as new version"); reload(); });
   const teach = wrap("teach", async () => {
@@ -95,13 +96,19 @@ const SkillEditor = ({ skill, reload }) => {
 
   return (
     <div className="space-y-6" data-testid="skill-editor">
+      {real && isAdminSkill && (
+        <div className="rounded-xl border p-4 text-sm space-y-1" data-testid="skill-supervised">
+          <p className="font-medium">Supervised runs on the real EMR: <span data-testid="skill-supervised-count">{Math.min(skill.supervised_ok || 0, 3)} of 3</span>{skill.program ? ` · ${skill.program} only` : " · all roles"}</p>
+          <p className="text-muted-foreground">To run one, approve one of your own notes for an agency on this EMR and open the Workspace. The agent asks before every Save and Sign. A failed check starts the count again; so does editing the skill. After 3 clean runs you can publish.</p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3 justify-between">
         <div className="flex items-center gap-2"><StatusBadge status={skill.status} testId="skill-status" /><span className="text-xs text-muted-foreground" data-testid="skill-version-label">v{skill.version} · {skill.emr_key === "nota-demo" ? "notaBH Demo EMR" : skill.emr_key}{skill.live_version ? ` · live v${skill.live_version}` : ""}</span></div>
         {!ro && <div className="flex gap-2">
           {!skill.published_snapshot && !skill.seed && <Button variant="ghost" onClick={remove} disabled={!!busy} data-testid="skill-delete-btn"><Trash2 className="h-4 w-4" /></Button>}
           <Button variant="outline" onClick={save} disabled={!!busy} data-testid="skill-save-btn">{busy === "save" ? "Saving…" : "Save"}</Button>
           <Button variant="outline" onClick={test} disabled={!!busy} data-testid="skill-test-btn"><FlaskConical className="h-4 w-4 mr-1" />{busy === "test" ? "Testing…" : "Test"}</Button>
-          {isAdminSkill ? <Button onClick={publish} disabled={!!busy || !skill.last_test_passed || (isEntry && !stressOk)} title={isEntry && !stressOk ? "Pass the test and all four stress tests first" : ""} data-testid="skill-publish-btn"><Upload className="h-4 w-4 mr-1" />Publish</Button>
+          {isAdminSkill ? <Button onClick={publish} disabled={!!busy || (real ? (skill.supervised_ok || 0) < 3 : !skill.last_test_passed || (isEntry && !stressOk))} title={real ? "Needs 3 clean supervised runs on the real EMR" : isEntry && !stressOk ? "Pass the test and all four stress tests first" : ""} data-testid="skill-publish-btn"><Upload className="h-4 w-4 mr-1" />Publish</Button>
             : <Button onClick={activate} disabled={!!busy} data-testid="skill-activate-btn">Activate</Button>}
         </div>}
       </div>
@@ -148,7 +155,12 @@ export default function SkillStudio({ filter, embedded, agentTest }) {
   const load = useCallback((clear) => api.get("/skills").then((r) => { setSkills(r.data); setSel((x) => (clear === true ? null : x && r.data.find((k) => k.id === x.id))); }), [api]);
   useEffect(() => { load(); }, [load]);
   const shown = skills.filter(filter || (() => true));
-  const keys = [...new Set(me.agencies.map((a) => a.emr_key))];
+  const [emrs, setEmrs] = useState([]);
+  const [waiting, setWaiting] = useState([]);
+  useEffect(() => {
+    api.get("/emrs").then((r) => setEmrs(r.data)).catch(() => {});
+    api.get("/skills/waiting").then((r) => setWaiting(r.data)).catch(() => {});
+  }, [api]);
   const create = async () => {
     try {
       const { data } = await api.post("/skills", { ...nf, emr_key: nf.emr_key || undefined });
@@ -157,7 +169,13 @@ export default function SkillStudio({ filter, embedded, agentTest }) {
   };
   return (
     <div>
-      {!embedded && <PageHead title="Skills" sub={me.role === "admin" ? "Teach, test, publish" : "Published skills for your EMR, plus your own"} />}
+      {!embedded && <PageHead title="Skills" sub="One submission skill per EMR, used by every worker on it" />}
+      {waiting.length > 0 && (
+        <div className="mb-6 rounded-xl border border-amber-300 bg-amber-500/10 p-4 text-sm" data-testid="skills-waiting">
+          <p className="font-medium">Workers' notes are waiting for a skill</p>
+          {waiting.map((w) => <p key={w.emr_key + w.program} className="text-muted-foreground">{w.emr_name} ({w.program || "any role"}): {w.count} {w.count === 1 ? "note" : "notes"}, last on {new Date(w.last_at).toLocaleDateString()}</p>)}
+        </div>
+      )}
       <div className="grid lg:grid-cols-[280px_1fr] gap-6">
         <div className="space-y-2">
           <Button className="w-full" variant="outline" onClick={() => setCreating(true)} data-testid="skill-new-btn"><Plus className="h-4 w-4 mr-1" />New skill</Button>
@@ -178,21 +196,22 @@ export default function SkillStudio({ filter, embedded, agentTest }) {
         <DialogContent className="max-w-md"><DialogHeader><DialogTitle>New skill</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <Field label="Name"><Input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} data-testid="new-skill-name-input" /></Field>
-            <Field label="Type">
-              <Select value={nf.kind} onValueChange={(v) => setNf({ ...nf, kind: v })}>
-                <SelectTrigger data-testid="new-skill-kind-select"><SelectValue /></SelectTrigger>
-                <SelectContent>{Object.entries(KIND).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+            <Field label="EMR">
+              <Select value={nf.emr_key} onValueChange={(v) => setNf({ ...nf, emr_key: v })}>
+                <SelectTrigger data-testid="new-skill-emr-select"><SelectValue placeholder="Choose the EMR" /></SelectTrigger>
+                <SelectContent>
+                  {emrs.map((e) => <SelectItem key={e.emr_key} value={e.emr_key}>{e.name}</SelectItem>)}
+                  <SelectItem value="nota-demo">Practice EMR (admin tests only)</SelectItem>
+                </SelectContent>
               </Select>
             </Field>
-            <Field label="EMR">
-              {me.role === "admin" ? <Input value={nf.emr_key} placeholder="nota-demo or emr host" onChange={(e) => setNf({ ...nf, emr_key: e.target.value })} data-testid="new-skill-emr-input" /> : (
-                <Select value={nf.emr_key || keys[0]} onValueChange={(v) => setNf({ ...nf, emr_key: v })}>
-                  <SelectTrigger data-testid="new-skill-emr-select"><SelectValue /></SelectTrigger>
-                  <SelectContent>{keys.map((k) => <SelectItem key={k} value={k}>{k === "nota-demo" ? "notaBH Demo EMR" : k}</SelectItem>)}</SelectContent>
-                </Select>
-              )}
+            <Field label="Worker role this version is for">
+              <Select value={nf.program || "all"} onValueChange={(v) => setNf({ ...nf, program: v === "all" ? null : v })}>
+                <SelectTrigger data-testid="new-skill-role-select"><SelectValue /></SelectTrigger>
+                <SelectContent>{["all", "PRP", "Case Management", "Therapy", "Clinical Support"].map((r) => <SelectItem key={r} value={r}>{r === "all" ? "All roles" : r}</SelectItem>)}</SelectContent>
+              </Select>
             </Field>
-            <Button className="w-full" onClick={create} disabled={!nf.name.trim()} data-testid="new-skill-create-btn">Create</Button>
+            <Button className="w-full" onClick={create} disabled={!nf.name.trim() || !nf.emr_key} data-testid="new-skill-create-btn">Create</Button>
           </div>
         </DialogContent>
       </Dialog>

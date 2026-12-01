@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/react";
 import { toast } from "sonner";
@@ -11,6 +12,12 @@ import { API, useApi, errMsg, fmt12, fmtDate } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { LimitWarning } from "@/components/UsageMeter";
 import { cn } from "@/lib/utils";
+
+const WAIT = {
+  queued: "Waiting. Open the Workspace in the notaBH desktop app and it will be entered in your EMR.",
+  no_skill: "Waiting. Submission for this EMR is not set up yet. Your administrator has been told.",
+  not_connected: "Waiting. Save this agency's EMR login under Settings, Agencies, then press Send to EMR.",
+};
 
 export const useRecorder = (onText) => {
   const api = useApi();
@@ -89,6 +96,7 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
 
   const toggleChip = (c) => setF((x) => ({ ...x, chips: x.chips.includes(c) ? x.chips.filter((y) => y !== c) : [...x.chips, c] }));
 
+  const [checking, setChecking] = useState(false);
   const generate = async () => {
     if (!f.chips.length && !f.input_text.trim()) return toast.error("Tap an activity or add a few words");
     await api.patch(`/notes/${noteId}`, { chips: f.chips, input_text: f.input_text, address: f.address });
@@ -112,12 +120,14 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
           if (!p.startsWith("data: ")) continue;
           const d = JSON.parse(p.slice(6));
           if (d.t) { full += d.t; setF((x) => ({ ...x, text: full })); }
+          if (d.checking) setChecking(true);
+          if (d.replace) { full = d.replace; setF((x) => ({ ...x, text: full })); }
           if (d.error) toast.error(d.error);
         }
       }
       await load();
       setSaved("Saved");
-    } catch (e) { toast.error(e.message); } finally { genRef.current = false; setGen(false); reload().catch(() => {}); }
+    } catch (e) { toast.error(e.message); } finally { genRef.current = false; setGen(false); setChecking(false); reload().catch(() => {}); }
   };
 
   const approve = async () => {
@@ -194,7 +204,7 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
           )}
           <div className="flex items-center justify-between">
             <span className="text-xs text-muted-foreground" data-testid="note-autosave-status">{saved}</span>
-            <Button onClick={generate} disabled={gen} data-testid="note-generate-btn"><Sparkles className="h-4 w-4 mr-1.5" />{gen ? "Writing…" : f.text ? "Rewrite" : isSummary ? "Write summary" : "Write note"}</Button>
+            <Button onClick={generate} disabled={gen} data-testid="note-generate-btn"><Sparkles className="h-4 w-4 mr-1.5" />{checking ? "Checking against your earlier notes…" : gen ? "Writing…" : f.text ? "Rewrite" : isSummary ? "Write summary" : "Write note"}</Button>
           </div>
         </div>
       )}
@@ -206,8 +216,11 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
         </div>
         <Textarea value={f.text} readOnly={locked || gen} rows={14} data-testid="note-text" placeholder="Your note appears here."
           onChange={(e) => setF({ ...f, text: e.target.value })} className="leading-relaxed text-[15px]" />
-        {n.entry_message && <p className="text-sm text-rose-600" data-testid="note-entry-message">{n.entry_message}</p>}
-        {n.job?.error && ["failed", "needs_attention"].includes(n.entry_status) && <p className="text-sm text-rose-600" data-testid="note-job-error">{n.job.error}</p>}
+        {!locked && n.unique?.close && <p className="rounded-xl border border-amber-300 bg-amber-500/10 px-3 py-2 text-sm text-amber-800" data-testid="note-similar-warning">This note still reads close to one of your earlier notes after {n.unique.rewrites} rewrites. Edit it before approving.</p>}
+        {!locked && n.unique?.rewrites > 0 && !n.unique.close && <p className="text-xs text-muted-foreground" data-testid="note-rewritten-line">Rewritten {n.unique.rewrites === 1 ? "once" : `${n.unique.rewrites} times`} so it doesn't read like an earlier note.</p>}
+        {!locked && n.writing_taught === false && <p className="text-xs text-muted-foreground" data-testid="note-teach-reminder">Using the standard layout. <Link className="text-primary" to="/settings">Teach notaBH how {n.agency_name || "this agency"} wants notes written</Link>.</p>}
+        {locked && WAIT[n.entry_status] && <p className="text-sm text-muted-foreground" data-testid="note-waiting-reason">{WAIT[n.entry_status]}</p>}
+        {["failed", "needs_attention"].includes(n.entry_status) && <p className="text-sm text-rose-600" data-testid="note-entry-message">{n.entry_message || n.job?.error || "The EMR screen did not match what was expected."}</p>}
         <div className="flex flex-wrap gap-2 justify-end">
           {!locked && <Button onClick={approve} disabled={!f.text.trim() || gen} data-testid="note-approve-btn"><Check className="h-4 w-4 mr-1.5" />Approve &amp; sign</Button>}
           {locked && (
@@ -217,7 +230,7 @@ export const NoteComposer = ({ noteId, onOpenSession, onChanged }) => {
               {me.is_pro && ["no_skill", "not_connected", "failed", "needs_attention", "ready"].includes(n.entry_status) && (
                 <Button variant="outline" onClick={send} data-testid="note-send-emr-btn"><Send className="h-4 w-4 mr-1.5" />Send to EMR</Button>
               )}
-              {!["queued", "running", "entered", "signed", "verified"].includes(n.entry_status) && <Button variant="ghost" onClick={reopen} data-testid="note-reopen-btn">Reopen</Button>}
+              {!["running", "entered", "signed", "verified"].includes(n.entry_status) && <Button variant="ghost" onClick={reopen} data-testid="note-reopen-btn">Reopen</Button>}
             </>
           )}
         </div>

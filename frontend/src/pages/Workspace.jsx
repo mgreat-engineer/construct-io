@@ -9,6 +9,7 @@ import { AgencyForm, EmrLoginForm, SignatureSaver } from "@/pages/Onboarding";
 import { PLAN_CARDS } from "@/pages/Landing";
 import { Card, PageHead } from "@/pages/_parts";
 import { useApi, errMsg } from "@/lib/api";
+import { WritingSkill } from "@/components/WritingSkill";
 import { UsageMeter } from "@/components/UsageMeter";
 import { useMe } from "@/lib/me";
 import { ThemeToggle } from "@/components/layout/AppShell";
@@ -81,6 +82,7 @@ export default function Workspace() {
   const [emrFor, setEmrFor] = useState(null);
   const [editing, setEditing] = useState(null);
   const [removing, setRemoving] = useState(null);
+  const [writingFor, setWritingFor] = useState(null);
   const api = useApi();
   const remove = async () => {
     try { await api.delete(`/agencies/${removing.id}`); toast.success(`${removing.name} deleted`); setRemoving(null); reload(); }
@@ -106,6 +108,7 @@ export default function Workspace() {
               </div>
               <div className="flex gap-2">
                 <Button variant="ghost" size="sm" onClick={() => setEditing(a)} data-testid={`agency-edit-${a.id}`}>Edit</Button>
+                <Button variant="outline" size="sm" onClick={() => setWritingFor(a)} data-testid={`agency-writing-${a.id}`}>{a.writing?.note || a.writing?.summary ? "How to write notes" : "Teach note writing"}</Button>
                 {me.is_pro && <Button variant="outline" size="sm" onClick={() => setEmrFor(a)} data-testid={`agency-emr-login-${a.id}`}>EMR login</Button>}
                 <Button variant="ghost" size="sm" className="text-rose-600 hover:text-rose-700" onClick={() => setRemoving(a)} aria-label={`Delete ${a.name}`} data-testid={`agency-delete-${a.id}`}><Trash2 className="h-4 w-4" /></Button>
               </div>
@@ -119,6 +122,7 @@ export default function Workspace() {
         <TabsContent value="billing"><div className="space-y-4"><Billing /><Invoices /></div></TabsContent>
         <TabsContent value="settings"><Card className="max-w-lg flex items-center justify-between"><span className="text-sm">Light / dark</span><ThemeToggle /></Card></TabsContent>
       </Tabs>
+      {writingFor && <WritingSkill agency={writingFor} onClose={() => setWritingFor(null)} onSaved={reload} />}
       <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <DialogContent data-testid="agency-delete-dialog">
           <DialogHeader><DialogTitle>Delete {removing?.name}?</DialogTitle></DialogHeader>
