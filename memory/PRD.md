@@ -166,6 +166,11 @@
 - Verified under Xvfb on a dense Windows-style canvas mock (11px labels, 24px rows, look-alike names): 15/15 correct, 7-13s per click (2 extra vision calls). NOT verified on real ICANotes Classic
 - Not built yet: cloud-only version (needs paid Browserbase; agent/vision loop is only wired to Desktop)
 
+## Fixed (2026-12): ICANotes+ (normal web page) clicks landing one line off; page not fitting the tab
+- Reproduced one cause on a mock (smooth-scrolling page, sticky header, 26px rows): pagelib point() measured the control, the page kept scrolling, and the click 0.5s later hit a stale position. Fix: scrollIntoView behavior instant; executor.clickAt re-measures the control after the arrow arrives and re-aims if it moved; point() picks a spot that elementFromPoint confirms belongs to the control (not under a sticky header). Mock: 7/7 at fitted zoom, 3/3 at 80%
+- Fit to window: main.js fit() sets the tab zoom so a page wider than the tab shows fully (min 60%), re-fits on load/resize/divider drag/panel collapse; toolbar has − / % / + (click % to re-fit); a manual zoom is kept. CDP mouse coordinates are page (CSS) units at any zoom (verified; multiplying by zoom was wrong and removed)
+- Whether this was ICANotes+'s actual cause is NOT confirmed; needs the new desktop build on the user's PC. Windows Smart App Control blocks the unsigned installer (needs code signing or SAC off)
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

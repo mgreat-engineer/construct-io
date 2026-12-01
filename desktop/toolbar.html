@@ -28,14 +28,18 @@
     <button id="back" title="Back">&#8592;</button>
     <button id="reload" title="Reload">&#8635;</button>
     <input id="url" placeholder="Your EMR address" spellcheck="false">
+    <button id="zoom-out" title="Make the page smaller">&#8722;</button>
+    <button id="zoom-fit" title="Fit the whole page in the window" style="font-size:12px;min-width:44px">100%</button>
+    <button id="zoom-in" title="Make the page bigger">+</button>
     <button id="close" title="Close the workspace and go back to notaBH">&#10005; Close</button>
   </div>
 <script>
   const url = document.getElementById('url'), tabs = document.getElementById('tabs');
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-  ['panel', 'back', 'reload', 'close'].forEach((id) => { document.getElementById(id).onclick = () => window.bar.send(id); });
+  ['panel', 'back', 'reload', 'close', 'zoom-out', 'zoom-fit', 'zoom-in'].forEach((id) => { document.getElementById(id).onclick = () => window.bar.send(id); });
   url.onkeydown = (e) => { if (e.key === 'Enter' && url.value.trim()) window.bar.send('go', url.value.trim()); };
   window.bar.onState((s) => {
+    document.getElementById('zoom-fit').textContent = (s.zoom || 100) + '%';
     if (document.activeElement !== url) url.value = s.url === 'about:blank' ? '' : s.url;
     tabs.replaceChildren(...s.tabs.map((t, i) => {
       const el = mk('div', 'tab' + (t.active ? ' on' : ''));

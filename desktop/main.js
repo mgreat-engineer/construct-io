@@ -19,7 +19,7 @@ const alive = () => win && !win.isDestroyed();
 const toPanel = (ev) => { if (alive() && !panel.webContents.isDestroyed()) panel.webContents.send('job-event', ev); };
 function tellBar() {
   if (!alive() || bar.webContents.isDestroyed()) return;
-  bar.webContents.send('state', { url: cur.webContents.getURL(), collapsed, full: tabs.length >= MAX_TABS, tabs: tabs.map((t) => ({ title: t.webContents.getTitle() || 'New tab', active: t === cur })) });
+  bar.webContents.send('state', { zoom: Math.round((cur.webContents.getZoomFactor() || 1) * 100), url: cur.webContents.getURL(), collapsed, full: tabs.length >= MAX_TABS, tabs: tabs.map((t) => ({ title: t.webContents.getTitle() || 'New tab', active: t === cur })) });
 }
 
 function layout() {
@@ -42,6 +42,28 @@ function workspace(open) {
   working = !!open;
   if (working && !panel.webContents.getURL().startsWith(`${APP_URL}/desktop`)) panel.webContents.loadURL(`${APP_URL}/desktop`);
   layout();
+  tellBar();
+}
+
+// Shrink a page that is wider than its tab so the whole page shows without sideways scrolling. A zoom the worker picks by hand is kept.
+async function fit(v) {
+  const w = v.webContents;
+  if (v.manualZoom || w.isDestroyed() || !/^https?:|^file:/.test(w.getURL())) return;
+  try {
+    w.setZoomFactor(1);
+    await new Promise((r) => setTimeout(r, 150));
+    const [need, have] = await w.executeJavaScript('[document.documentElement.scrollWidth, innerWidth]', true);
+    if (need > have + 8) w.setZoomFactor(Math.max(0.6, Math.floor(100 * have / need) / 100));
+  } catch { /* page is navigating */ }
+  tellBar();
+}
+let fitTimer = null;
+const fitSoon = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (alive() && working && !runner && !agent) fit(cur); }, 400); };
+
+function zoomBy(step) {
+  const w = cur.webContents;
+  cur.manualZoom = true;
+  w.setZoomFactor(Math.min(2, Math.max(0.5, Math.round(((w.getZoomFactor() || 1) + step) * 10) / 10)));
   tellBar();
 }
 
@@ -119,6 +141,8 @@ function newTab(options) {
   w.setWindowOpenHandler(() => (tabs.length >= MAX_TABS ? { action: 'deny' } : { action: 'allow', createWindow: (o) => newTab(o).webContents }));
   ['did-navigate', 'did-navigate-in-page', 'page-title-updated'].forEach((ev) => w.on(ev, tellBar));
   w.on('destroyed', () => closeTab(v));
+  w.on('did-finish-load', () => { if (!runner && !agent) fit(v); });
+  w.on('zoom-changed', (_e, dir) => { if (v === cur) zoomBy(dir === 'in' ? 0.1 : -0.1); });
   w.debugger.on('message', (_e, method, params) => {
     if (method === 'Runtime.bindingCalled' && params.name === '__nbRec') { try { onRec(v, JSON.parse(params.payload)); } catch { /* not ours */ } }
   });
@@ -138,7 +162,7 @@ function create() {
   grip = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'toolbar-preload.js'), contextIsolation: true, sandbox: true } });
   [appView, panel, bar, grip].forEach((v) => win.contentView.addChildView(v));
   newTab().webContents.loadURL('about:blank');
-  win.on('resize', layout);
+  win.on('resize', () => { layout(); fitSoon(); });
   win.on('closed', () => app.quit());
 
   appView.webContents.loadURL(APP_URL);
@@ -243,7 +267,7 @@ ipcMain.handle('update', async (e) => {
 
 ipcMain.on('bar', (e, what, arg) => {
   if (e.sender === grip.webContents) {
-    if (what === 'drag' && typeof arg === 'number') { const b = win.getContentBounds(); ratio = Math.min(0.6, Math.max(0.15, (arg - b.x) / b.width)); layout(); }
+    if (what === 'drag' && typeof arg === 'number') { const b = win.getContentBounds(); ratio = Math.min(0.6, Math.max(0.15, (arg - b.x) / b.width)); layout(); fitSoon(); }
     return;
   }
   if (e.sender !== bar.webContents) return;
@@ -256,7 +280,10 @@ ipcMain.on('bar', (e, what, arg) => {
   } else if (what === 'tab' && tabs[arg]) select(tabs[arg]);
   else if (what === 'close-tab' && tabs[arg]) closeTab(tabs[arg]);
   else if (what === 'new-tab' && tabs.length < MAX_TABS) newTab().webContents.loadURL('about:blank');
-  else if (what === 'panel') { collapsed = !collapsed; layout(); tellBar(); }
+  else if (what === 'panel') { collapsed = !collapsed; layout(); tellBar(); fitSoon(); }
+  else if (what === 'zoom-in') zoomBy(0.1);
+  else if (what === 'zoom-out') zoomBy(-0.1);
+  else if (what === 'zoom-fit') { cur.manualZoom = false; fit(cur); }
   else if (what === 'close') workspace(false);
   else if (what === 'ready') tellBar();
 });

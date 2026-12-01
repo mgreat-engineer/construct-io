@@ -59,11 +59,16 @@ module.exports = `(() => {
     },
     point() {
       if (!nb.el) return null;
-      nb.el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      nb.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
       let e = nb.el;
       if (!vis(e) && e.id) e = document.querySelector('label[for="' + CSS.escape(e.id) + '"]') || e;
       const r = e.getBoundingClientRect();
-      return { x: Math.round(r.left + Math.min(r.width / 2, 140)), y: Math.round(r.top + r.height / 2), tag: nb.el.tagName, type: nb.el.type || '' };
+      // Aim at a spot that really belongs to this control (not one covered by a sticky header or a neighbour).
+      const mine = (x, y) => { const h = document.elementFromPoint(x, y); return h && (h === e || e.contains(h) || h.contains(e)); };
+      const xs = [Math.min(r.width / 2, 140), r.width / 2, r.width * 0.25, r.width * 0.75], ys = [r.height / 2, r.height * 0.3, r.height * 0.7];
+      let x = r.left + xs[0], y = r.top + ys[0];
+      search: for (const dy of ys) for (const dx of xs) if (mine(r.left + dx, r.top + dy)) { x = r.left + dx; y = r.top + dy; break search; }
+      return { x: Math.round(x), y: Math.round(y), tag: nb.el.tagName, type: nb.el.type || '' };
     },
     set(v) {
       const e = nb.el;

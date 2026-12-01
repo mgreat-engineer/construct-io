@@ -53,19 +53,28 @@ class Runner {
   text() { return this.js('document.body.innerText'); }
   count(sel) { return this.js(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e => e.offsetParent !== null).length`); }
 
+  mouse(type, pt, extra) {
+    return this.cdp('Input.dispatchMouseEvent', { type, ...extra, x: Math.round(pt.x), y: Math.round(pt.y) });
+  }
+
   async moveTo(pt) {
     await this.js(`__nb.cursor(${pt.x}, ${pt.y})`);
-    await this.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+    await this.mouse('mouseMoved', pt);
     await sleep(520);
   }
 
   async clickAt(pt, times = 1) {
     await this.moveTo(pt);
+    if (pt.tag) {
+      // The page may have moved while the arrow travelled (smooth scrolling, late-loading rows): measure the control again and aim at it.
+      const now = await this.js('__nb.point()').catch(() => null);
+      if (now && (Math.abs(now.x - pt.x) > 2 || Math.abs(now.y - pt.y) > 2)) { pt = { ...pt, x: now.x, y: now.y }; await this.moveTo(pt); }
+    }
     await this.js(`__nb.cursor(${pt.x}, ${pt.y}, true)`);
     for (let n = 1; n <= times; n++) {
-      const ev = { x: pt.x, y: pt.y, button: 'left', clickCount: n };
-      await this.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...ev });
-      await this.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...ev });
+      const ev = { button: 'left', clickCount: n };
+      await this.mouse('mousePressed', pt, ev);
+      await this.mouse('mouseReleased', pt, ev);
     }
     await sleep(180);
   }
@@ -319,7 +328,7 @@ Runner.prototype.act = async function act(a) {
       return { ok: true, msg: `pressed ${a.value}` };
     }
     if (a.action === 'scroll') {
-      await this.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(Number(a.x) || 400), y: Math.round(Number(a.y) || 400), deltaX: 0, deltaY: Number(a.value) < 0 ? -400 : 400 });
+      await this.mouse('mouseWheel', { x: Number(a.x) || 400, y: Number(a.y) || 400 }, { deltaX: 0, deltaY: Number(a.value) < 0 ? -400 : 400 });
       await sleep(500);
       return { ok: true, msg: 'scrolled' };
     }
