@@ -178,6 +178,14 @@
 - Verified under Xvfb on mocks: normal click, dead button, covered button (direct activation), renamed control refused, navigation link, 3/3 rows, 5/5 picture clicks, Demo EMR skill test note end to end. NOT verified on real EMRs. Needs a new desktop build
 - Limit: "nothing changed" means no visible/text change; a click whose only effect is invisible is reported as unchanged. A click that lands on the right control cannot be told apart from an EMR that then does the wrong thing
 
+## Implemented (2026-12): real-use mode
+- Removed: landing "not yet HIPAA or SOC 2 certified / fictional data" line, sign-in side "Phase 1 · fictional data only", onboarding "Test mode. Use card 4242", Compliance tab "use fictional data" sentence. Owner decision: no compliance wording anywhere in the app
+- Demo EMR removed from the agency EMR picker (existing demo agencies still show as "Practice EMR (retired)"); desktop "skill self-test" menu item is admin-only. Backend demo EMR routes kept for admin Skill Studio tests and the pytest suites
+- EMR list: ICANotes Classic, ICANotes+, CareCloud, Airfistuus, Credible BH, InSync (new; per-practice address required, must end .insynchcs.com)
+- All text AI (notes, summaries, agent, teaching) and dictation now use the owner's OPENAI_API_KEY when set (owner states a BAA with OpenAI under that key), else the Emergent key. Verified gpt-6-luna and whisper-1 work with that key
+- Admin never pays (already true: role admin bypasses plan checks in core and App.js Gate). Stripe stays in TEST mode by owner choice
+- Owner-reported BAAs: OpenAI (own key), Clerk. No BAA reported for Emergent hosting/database or object storage
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

@@ -14,7 +14,7 @@ import { Check } from "lucide-react";
 
 export const AgencyForm = ({ onSaved, initial }) => {
   const api = useApi();
-  const [f, setF] = useState(initial || { name: "", program_type: "PRP", emr_system: "nota_demo", emr_url: "" });
+  const [f, setF] = useState(initial || { name: "", program_type: "PRP", emr_system: "icanotes_classic", emr_url: "" });
   const [busy, setBusy] = useState(false);
   const [emrs, setEmrs] = useState([]);
   useEffect(() => { api.get("/emrs").then((r) => setEmrs(r.data)).catch(() => {}); }, [api]);
@@ -39,14 +39,14 @@ export const AgencyForm = ({ onSaved, initial }) => {
         <Select value={f.emr_system} onValueChange={(v) => setF({ ...f, emr_system: v })}>
           <SelectTrigger data-testid="agency-emr-select"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="nota_demo">notaBH Demo EMR</SelectItem>
+            {f.emr_system === "nota_demo" && <SelectItem value="nota_demo">Practice EMR (retired)</SelectItem>}
             {emrs.map((e) => <SelectItem key={e.key} value={e.key} data-testid={`agency-emr-option-${e.key}`}>{e.name}</SelectItem>)}
             <SelectItem value="other">Other EMR (enter login address)</SelectItem>
           </SelectContent>
         </Select>
       </Field>
-      {f.emr_system === "other" && (
-        <Field label="EMR login address"><Input data-testid="agency-emr-url-input" placeholder="https://" value={f.emr_url || ""} onChange={(e) => setF({ ...f, emr_url: e.target.value })} /></Field>
+      {["other", "insync"].includes(f.emr_system) && (
+        <Field label={f.emr_system === "insync" ? "Your practice's InSync address" : "EMR login address"}><Input data-testid="agency-emr-url-input" placeholder={f.emr_system === "insync" ? "https://yourpractice.insynchcs.com" : "https://"} value={f.emr_url || ""} onChange={(e) => setF({ ...f, emr_url: e.target.value })} /></Field>
       )}
       <Button onClick={save} disabled={busy} data-testid="agency-save-btn" className="w-full">{busy ? "Saving…" : "Save agency"}</Button>
     </div>
@@ -136,7 +136,6 @@ export default function Onboarding() {
       {current === 0 && (
         <div className="fade-up">
           <h1 className="text-2xl font-semibold tracking-tight">Pick a plan</h1>
-          <p className="text-sm text-muted-foreground mt-1">Test mode. Use card 4242 4242 4242 4242.</p>
           <div className="mt-6 grid md:grid-cols-3 gap-4">
             {PLAN_CARDS.map((p) => <PlanCard key={p.id} p={p} action={p.soon ? <Button disabled variant="outline" className="w-full">Coming soon</Button> :
               <Button data-testid={`choose-plan-${p.id}-btn`} className="w-full" variant={p.featured ? "default" : "outline"} disabled={!!busy} onClick={() => choose(p.id)}>{busy === p.id ? "Opening…" : `Choose ${p.name}`}</Button>} />)}
@@ -160,7 +159,7 @@ export default function Onboarding() {
         <div className="fade-up">
           <h1 className="text-2xl font-semibold tracking-tight">Log into {agency.emr_name || "your EMR"}</h1>
           <p className="text-sm text-muted-foreground mt-1 mb-6">
-            {agency.emr_system === "nota_demo" ? "Demo EMR: choose any username and password — the account is created on first sign-in." : "Save your login so notaBH can sign in by itself."}
+            Save your login so notaBH can sign in by itself.
           </p>
           <div className="grid lg:grid-cols-[320px_1fr] gap-6">
             <EmrLoginForm agency={agency} onSaved={reload} />

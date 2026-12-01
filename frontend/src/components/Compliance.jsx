@@ -38,7 +38,7 @@ export const Compliance = () => {
   if (!d) return null;
   return (
     <div className="space-y-6" data-testid="compliance-page">
-      <p className="text-sm text-muted-foreground max-w-3xl" data-testid="compliance-disclaimer">These safeguards are built into notaBH. They support HIPAA and SOC 2 work but are not a certification. Use fictional data until the items under "Outside the app" are done.</p>
+      <p className="text-sm text-muted-foreground max-w-3xl" data-testid="compliance-disclaimer">These safeguards are built into notaBH.</p>
       <div className="grid lg:grid-cols-2 gap-6 items-start">
         <Card className="space-y-3">
           <p className="font-medium">Built-in safeguards</p>

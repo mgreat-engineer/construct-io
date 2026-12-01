@@ -69,7 +69,7 @@ export const DesktopChat = () => {
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-7 text-xs" data-testid="desktop-menu-btn">EMR</Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {agencies.map((a) => <DropdownMenuItem key={a.id} onClick={() => window.notabhDesktop.openEmr(a.emr_login_url)} data-testid={`desktop-open-emr-${a.id}`}><ExternalLink className="h-3.5 w-3.5 mr-2" />Open {a.emr_name || a.name}</DropdownMenuItem>)}
-              <DropdownMenuItem disabled={busy || !!watching} onClick={test} data-testid="desktop-test-btn"><Play className="h-3.5 w-3.5 mr-2" />Run a test note on the Demo EMR</DropdownMenuItem>
+              {me?.role === "admin" && <DropdownMenuItem disabled={busy || !!watching} onClick={test} data-testid="desktop-test-btn"><Play className="h-3.5 w-3.5 mr-2" />Run a skill self-test (admin)</DropdownMenuItem>}
               <DropdownMenuItem onClick={update} data-testid="desktop-update-btn"><RefreshCw className="h-3.5 w-3.5 mr-2" />Check for updates</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

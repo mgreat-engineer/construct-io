@@ -75,7 +75,6 @@ export default function Landing() {
               <Link to="/sign-up" data-testid={`landing-plan-${p.id}-btn`} className={`block text-center w-full rounded-xl py-2.5 text-sm font-medium ${p.featured ? "bg-primary text-primary-foreground" : "border hover:bg-secondary"}`}>Choose {p.name}</Link>} />
           ))}
         </div>
-        <p className="mt-6 text-xs text-muted-foreground">Security safeguards are built in. notaBH is not yet HIPAA or SOC 2 certified; this preview uses fictional data and a demo EMR.</p>
       </section>
     </div>
   );

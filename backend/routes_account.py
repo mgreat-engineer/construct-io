@@ -41,10 +41,14 @@ def emr_key_of(a: dict) -> str:
 def check_emr_url(body: "AgencyIn"):
     if body.emr_system == "nota_demo":
         return
-    if body.emr_system in EMRS:
+    if body.emr_system in EMRS and EMRS[body.emr_system][1]:
         body.emr_name, body.emr_url = EMRS[body.emr_system]
         return
-    if body.emr_system != "other":
+    if body.emr_system == "insync":
+        body.emr_name = "InSync"
+        if not (urlparse(body.emr_url or "").hostname or "").endswith(".insynchcs.com"):
+            raise HTTPException(422, "Enter your practice's InSync address, like https://yourpractice.insynchcs.com")
+    elif body.emr_system != "other":
         raise HTTPException(422, "Choose an EMR from the list")
     import ipaddress
     import socket

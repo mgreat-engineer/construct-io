@@ -53,7 +53,7 @@ const AuthPage = ({ children }) => (
         <p className="text-4xl font-semibold leading-tight tracking-tight">Less paperwork.<br />More time with clients.</p>
         <p className="mt-4 text-white/75">Individual notes and monthly summaries from a few words.</p>
       </div>
-      <span className="text-xs text-white/60">Phase 1 · fictional data only</span>
+      <span className="text-xs text-white/60">notaBH</span>
     </div>
     <div className="flex-1 flex items-center justify-center p-4">{children}</div>
   </div>

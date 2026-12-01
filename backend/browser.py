@@ -56,7 +56,7 @@ async def release(sid: str):
 
 
 async def domains_for(user_id: str, role: str) -> list[str]:
-    urls = [u for _, u in EMRS.values()] if role == "admin" else []
+    urls = [u for _, u in EMRS.values() if u] if role == "admin" else []
     urls += [a["emr_url"] for a in await db.agencies.find({"user_id": user_id}).to_list(20) if a.get("emr_url")]
     urls.append(PUBLIC["base"])
     return sorted({site_of(urlparse(u).hostname or "") for u in urls} - {""})

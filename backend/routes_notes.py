@@ -1,3 +1,4 @@
+import os
 import json
 import asyncio
 
@@ -312,7 +313,7 @@ async def transcribe(file: UploadFile = File(...), m: dict = Depends(worker)):
     buf = io.BytesIO(data)
     buf.name = file.filename or "audio.webm"
     try:
-        r = await OpenAISpeechToText(api_key=LLM_KEY).transcribe(file=buf, model="whisper-1", response_format="json", language="en")
+        r = await OpenAISpeechToText(api_key=os.environ.get("OPENAI_API_KEY") or LLM_KEY).transcribe(file=buf, model="whisper-1", response_format="json", language="en")
     except Exception:
         logger.exception("transcribe failed")
         raise HTTPException(502, "Couldn't hear that. Try again.")

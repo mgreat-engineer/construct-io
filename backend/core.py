@@ -181,6 +181,7 @@ EMRS = {
     "carecloud": ("CareCloud", "https://community.carecloud.com/"),
     "airfistuus": ("Airfistuus", "https://airfistuus.com/login"),
     "crediblebh": ("Credible BH", "https://login.crediblebh.com/"),
+    "insync": ("InSync", None),  # every practice has its own address, e.g. https://yourpractice.insynchcs.com
 }
 NOTE_LIMIT = 500
 PLANS = {"starter": {"name": "Starter", "price": 50.98, "lookup": "nota_starter_monthly"},
@@ -298,7 +299,8 @@ async def pro(m: dict = Depends(worker)) -> dict:
 # ---------- LLM ----------
 def _chat(system: str):
     from emergentintegrations.llm.chat import LlmChat
-    return LlmChat(api_key=LLM_KEY, session_id=new_id(), system_message=system).with_model(*MODEL)
+    # Client details go to OpenAI under the owner's own key (covered by their BAA) whenever that key is set.
+    return LlmChat(api_key=os.environ.get("OPENAI_API_KEY") or LLM_KEY, session_id=new_id(), system_message=system).with_model(*MODEL)
 
 
 async def llm_text(system: str, prompt: str) -> str:
