@@ -22,7 +22,7 @@ module.exports = `(() => {
     el: null,
     els: [],
     scan() {
-      nb.els = [...document.querySelectorAll('a,button,input,select,textarea,[role=button]')].filter((e) => e.type !== 'hidden' && (e.type === 'file' || vis(e))).slice(0, 90);
+      nb.els = [...document.querySelectorAll('a,button,input,select,textarea,[role=button]')].filter((e) => e.type !== 'hidden' && (e.type === 'file' || vis(e))).slice(0, 160);
       return nb.els.map((e, i) => {
         let l = '';
         if (e.id) { const x = document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); if (x) l = x.innerText.trim(); }
@@ -31,7 +31,12 @@ module.exports = `(() => {
         const row = e.tagName === 'A' && e.closest('tr,[role=row],li');
         if (row) o.row = row.innerText.replace(/\\s+/g, ' ').trim().slice(0, 100);
         if (e.tagName === 'SELECT') o.options = [...e.options].map((x) => x.text).slice(0, 12);
-        if (f && !btn && e.type !== 'password' && e.type !== 'file') o.filled = ['checkbox', 'radio'].includes(e.type) ? e.checked : !!e.value;
+        if (f && !btn && e.type !== 'password' && e.type !== 'file') {
+          o.filled = ['checkbox', 'radio'].includes(e.type) ? e.checked : !!e.value;
+          // What is typed or chosen in a field is not part of the page text, so it is reported here.
+          if (!['checkbox', 'radio'].includes(e.type)) o.value = (e.tagName === 'SELECT' ? (e.selectedOptions[0] || {}).text || '' : e.value || '').slice(0, 160);
+        }
+        if (e.readOnly || e.disabled) o.readonly = true;
         return o;
       });
     },

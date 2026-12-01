@@ -142,6 +142,11 @@
 - GET /api/billing/invoices (billing.py): last 24 Stripe invoices for the user's customer (date, number, status, amount, PDF/hosted link); Invoices card under Settings > Billing
 - Verified: warning at 10 left (temporary usage rows, removed); invoices endpoint 200 and empty state. Invoice rows NOT seen with real data: no preview account has a Stripe invoice
 
+## Fixed (2026-12): agent could not read field values; production 520 while teaching a skill
+- Cause 1: desktop observe() sent only page text (innerText), which never contains what is typed/chosen in fields, and the server cut page text to 2,500 chars and 90 controls. Now pagelib scan() reports each field's `value` (not passwords/files) and `readonly`, up to 160 controls; observe() also reads text + field values of embedded frames (incl. cross-origin) via framesInSubtree; server passes 12,000 chars of text and 160 controls to the model. Agent can read but still cannot click inside embedded frames (unless the frame is big enough to switch to the vision agent)
+- Cause 2 (deployer RCA, /app/deployer-agent-docs/RCA_c127b915-*.MD): pod went NotReady during a Watch me build (health probe 1s timeout) -> Cloudflare 520; plus 502s on /api/desktop/agent from llm_json doing json.loads on an empty model reply. Fixes: POST /api/desktop/skills/build?bg=true returns {build_id} and runs in the background, GET /api/desktop/skills/build/{id} polled by the panel (db.skill_builds); body parsed and pictures decoded/uploaded in the threadpool, max 4 vision calls/uploads at a time; llm_json retries once
+- Verified in preview: 1.8 MB recording with 40 pictures built in 19s with other requests answering throughout; field-value question answered correctly. NOT verified in production, and the exact trigger of the 520 was inferred from logs, not reproduced
+
 ## Backlog
 - P0: try the vision agent on real ICANotes Classic with the user and tune (keyboard delivery, click accuracy)
 - P1: regression test history per skill, sharing private worker skills after admin review, usage meters, invoice history, notifications without client details, copy/export options for Starter notes

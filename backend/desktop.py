@@ -6,7 +6,7 @@ import json
 import re
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -152,7 +152,8 @@ CHAT_SYS = (
     "You are the notaBH agent. You sit beside a browser on a behavioral health worker's own computer that shows their EMR website. "
     "The worker types a request. Each turn you see the current screen and choose exactly ONE next action.\n"
     "Actions:\n"
-    "- answer: the worker asked a question or nothing needs doing. Put the reply in 'say'. Say where things are by their visible labels; never invent what is on screen.\n"
+    "- answer: the worker asked a question or nothing needs doing. Put the reply in 'say'. Say where things are by their visible labels; never invent what is on screen. "
+    "What is typed or chosen in a field is in that element's 'value', not in the screen text; read it from there.\n"
     "- click / fill / select / check: act on one element by its index.\n"
     "- goto: open an https address (value).\n"
     "- login: a sign-in form is showing (the system types the saved EMR login itself; never fill a password).\n"
@@ -311,8 +312,8 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         prompt = (f"{tips}Worker's EMR sign-in addresses:\n{emrs}\nApproved notes waiting to be entered in the EMR:\n{waiting}\n"
                   f"Conversation so far:\n{talk}\n" + (f"Worker's request: {q}\n" if q else "Continue the worker's last request.\n") + acts)
         system = CHAT_SYS
-    prompt += (f"Screen title: {sc.title[:120]}\nScreen address: {sc.url[:120] or 'no page open'}\nScreen text: {text[:2500]}\n"
-               f"Elements: {json.dumps(sc.els[:90])[:7000]}")
+    prompt += (f"Screen title: {sc.title[:120]}\nScreen address: {sc.url[:120] or 'no page open'}\nScreen text: {text[:12000]}\n"
+               f"Elements: {json.dumps(sc.els[:160])[:16000]}")
     vision = bool(sc.shot) and len(sc.size) == 2
     try:
         if vision:
@@ -404,7 +405,7 @@ async def agent_turn(body: AgentIn, m: dict = Depends(pro)):
         return go({"action": "login", "emr": emr})
     if a == "find_client":
         return go({"action": "find_client", "client": ctx["client"], "note": ctx["note"]}) if job else no("only while a note is being entered; use send_note")
-    if a not in ("click", "fill", "select", "check", "upload_signature") or not isinstance(idx, int) or not 0 <= idx < len(sc.els):
+    if a not in ("click", "fill", "select", "check", "upload_signature") or not isinstance(idx, int) or not 0 <= idx < min(len(sc.els), 160):
         return no("unknown action or index")
     e = sc.els[idx]
     name = str(e.get("label") or e.get("text") or e.get("placeholder") or e.get("name") or "")[:60]
@@ -572,14 +573,64 @@ async def name_click(st: dict):
         st["target"] = f"control at the {st['where'].get('at', 'screen')}"
 
 
+HEAVY = asyncio.Semaphore(4)  # picture naming and uploads run a few at a time so the server keeps answering other requests
+
+
+async def gently(coro):
+    async with HEAVY:
+        return await coro
+
+
+def save_shot(path: str, b64: str):
+    put_object(path, base64.b64decode(b64), "image/jpeg")
+
+
 @router.post("/skills/build")
-async def build_skill(body: BuildIn, m: dict = Depends(pro)):
+async def build_skill(request: Request, bg: bool = False, m: dict = Depends(pro)):
     """A Watch me recording or a successful chat run becomes a draft skill: what was clicked, where it is and why."""
+    raw = await request.body()
+    try:
+        body = BuildIn(**await run_in_threadpool(json.loads, raw))
+    except Exception:
+        raise HTTPException(422, "That recording couldn't be read.")
     key = await emr_key_for(m, body.url)
-    steps = steps_of(body.events) if body.source == "watch" else steps_of_run(body.steps)
+    steps = await run_in_threadpool(lambda: steps_of(body.events) if body.source == "watch" else steps_of_run(body.steps))
     if len(steps) < 2:
         raise HTTPException(422, "Nothing was recorded. Click through the task in your EMR while Watch me is on.")
-    await asyncio.gather(*[name_click(s) for s in steps if s["action"] == "see_click" and not s.get("target")])
+    if not bg:
+        return await make_skill(body, m, key, steps)
+    bid = new_id()
+    await db.skill_builds.insert_one({"id": bid, "user_id": m["user_id"], "status": "working", "at": now()})
+
+    async def work():
+        try:
+            upd = {"status": "done", "result": await make_skill(body, m, key, steps)}
+        except HTTPException as e:
+            upd = {"status": "failed", "error": str(e.detail)}
+        except Exception:
+            logger.exception("skill build failed")
+            upd = {"status": "failed", "error": "Couldn't turn that into a skill just now. Try again."}
+        await db.skill_builds.update_one({"id": bid}, {"$set": upd})
+
+    task = asyncio.create_task(work())
+    BUILDS.add(task)
+    task.add_done_callback(BUILDS.discard)
+    return {"build_id": bid}
+
+
+BUILDS: set = set()
+
+
+@router.get("/skills/build/{bid}")
+async def build_status(bid: str, m: dict = Depends(pro)):
+    b = await db.skill_builds.find_one({"id": bid, "user_id": m["user_id"]}, {"_id": 0})
+    if not b:
+        raise HTTPException(404, "Not found")
+    return {"status": b["status"], "result": b.get("result"), "error": b.get("error")}
+
+
+async def make_skill(body: BuildIn, m: dict, key: str, steps: list[dict]) -> dict:
+    await asyncio.gather(*[gently(name_click(s)) for s in steps if s["action"] == "see_click" and not s.get("target")])
     line = [(s.get("t") or 0, {"i": i, "action": s["action"], "target": s.get("target", ""), "value": s.get("value", ""),
                                "page": (s.get("where") or {}).get("page", ""), "at": (s.get("where") or {}).get("at", "")}) for i, s in enumerate(steps)]
     line += [(float(x.get("t") or 0), {"worker_said": str(x.get("text") or "")[:400]}) for x in body.explain[:40]]
@@ -609,7 +660,7 @@ async def build_skill(body: BuildIn, m: dict = Depends(pro)):
             # A small picture of what was clicked, kept in file storage and shown only to the skill's owner or an admin.
             try:
                 path = f"{APP_NAME}/skills/{sid}/{i}.jpg"
-                saves.append(run_in_threadpool(put_object, path, base64.b64decode(s["shot"]), "image/jpeg"))
+                saves.append(gently(run_in_threadpool(save_shot, path, s["shot"])))
                 st["shot"] = {"n": i, "x": round(100 * s["cx"] / s["cw"]), "y": round(100 * s["cy"] / s["ch"])}
             except Exception:
                 pass

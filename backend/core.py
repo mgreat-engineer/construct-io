@@ -316,9 +316,16 @@ async def llm_stream(system: str, prompt: str):
 
 
 async def llm_json(system: str, prompt: str):
-    raw = await llm_text(system + "\nRespond with valid JSON only, no prose, no code fences.", prompt)
-    m = re.search(r"(\{.*\}|\[.*\])", raw, re.S)
-    return json.loads(m.group(1) if m else raw)
+    # The model now and then returns nothing or broken JSON; ask once more before giving up.
+    for attempt in (1, 2):
+        raw = await llm_text(system + "\nRespond with valid JSON only, no prose, no code fences.", prompt)
+        m = re.search(r"(\{.*\}|\[.*\])", raw, re.S)
+        try:
+            return json.loads(m.group(1) if m else raw)
+        except ValueError:
+            if attempt == 2:
+                raise
+            logger.warning("LLM returned no usable JSON, retrying")
 
 
 # ---------- object storage ----------

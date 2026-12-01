@@ -138,11 +138,21 @@ export function useDesktopAgent() {
   tickRef.current = tick;
   useEffect(() => { tick(); const t = setInterval(tick, 4000); return () => clearInterval(t); }, [tick]);
 
+  const build = async (payload) => {
+    const { data } = await api.post("/desktop/skills/build?bg=true", payload);
+    for (let i = 0; i < 150; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const b = (await api.get(`/desktop/skills/build/${data.build_id}`)).data;
+      if (b.status === "done") return b.result;
+      if (b.status === "failed") throw new Error(b.error);
+    }
+    throw new Error("This is taking too long. Check Skills in a few minutes; if the draft isn't there, record it again.");
+  };
   const built = (data, how) => push("skill", `Saved a draft skill: ${data.name}`, { id: data.id, steps: data.steps, how });
   const saveRun = async () => {
     const run = saveable;
     setSaveable(null); setBusy(true);
-    try { built((await api.post("/desktop/skills/build", { source: "chat", steps: run.steps, url: run.url })).data, "from this run"); }
+    try { built(await build({ source: "chat", steps: run.steps, url: run.url }), "from this run"); }
     catch (e) { push("error", errMsg(e)); setSaveable(run); } finally { setBusy(false); }
   };
   const watch = async () => {
@@ -156,7 +166,8 @@ export function useDesktopAgent() {
     setWatching(null); setBusy(true);
     try {
       const { events, url } = await bridge().watch(false);
-      built((await api.post("/desktop/skills/build", { source: "watch", events, explain: explain.current, url })).data, "from watching you");
+      push("info", "Turning your recording into a skill. This can take a minute.");
+      built(await build({ source: "watch", events, explain: explain.current, url }), "from watching you");
     } catch (e) { push("error", errMsg(e)); } finally { working.current = false; setBusy(false); }
   };
 

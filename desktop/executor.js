@@ -387,7 +387,15 @@ Runner.prototype.typeText = async function typeText(value) {
 async function observe(wc) {
   const r = new Runner(wc, {}, () => {}, {});
   await r.settle();
-  const s = await r.js(`({ title: document.title, url: location.href.split('?')[0], text: document.body.innerText.slice(0, 12000), els: __nb.scan(), visual: __nb.visual(), size: [innerWidth, innerHeight] })`);
+  const s = await r.js(`({ title: document.title, url: location.href.split('?')[0], text: document.body.innerText.slice(0, 20000), els: __nb.scan(), visual: __nb.visual(), size: [innerWidth, innerHeight] })`);
+  // Parts of the page that live in embedded frames are read too, including what is typed in their fields.
+  const READ = `(() => { const f = [...document.querySelectorAll('input,select,textarea')].filter((e) => !['password', 'hidden', 'file', 'submit', 'button'].includes(e.type) && e.value)
+    .map((e) => { const l = e.id && document.querySelector('label[for="' + CSS.escape(e.id) + '"]'); return ((l && l.innerText.trim()) || e.name || e.placeholder || e.id || 'field') + ': ' + (e.tagName === 'SELECT' ? (e.selectedOptions[0] || {}).text || '' : e.value).slice(0, 160); });
+    return (document.body ? document.body.innerText : '').slice(0, 8000) + (f.length ? '\\nFields: ' + f.slice(0, 60).join('; ') : ''); })()`;
+  for (const fr of wc.mainFrame.framesInSubtree.slice(1, 12)) {
+    try { const t = await fr.executeJavaScript(READ, true); if (t && t.trim()) s.text += `\n[embedded frame]\n${t}`; } catch { /* frame is gone or blocked */ }
+  }
+  s.text = s.text.slice(0, 30000);
   if (s.visual) {
     await r.js(`(() => { const c = document.querySelector('[data-notabh-cursor]'); if (c) c.remove(); })()`);
     const img = await wc.capturePage();
